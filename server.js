@@ -1261,7 +1261,7 @@ app.get('/api/discover', async (req, res) => {
       const today = new Date().toISOString().slice(0, 10);
       return (Array.isArray(data.results) ? data.results : [])
         .filter(item => mediaType !== 'movie' || !item.release_date || item.release_date <= today)
-        .slice(0, 12)
+        .slice(0, 18)
         .map(item => ({
           tmdbId: String(item.id),
           mediaType,
@@ -1279,7 +1279,7 @@ app.get('/api/discover', async (req, res) => {
     if (!movies.length && !shows.length && movieOutcome.status === 'rejected' && showOutcome.status === 'rejected') {
       throw movieOutcome.reason || showOutcome.reason;
     }
-    const payload = setCachedValue(cacheKey, { results: [...movies, ...shows].sort((a, b) => b.popularity - a.popularity).slice(0, 14).map(({ popularity, ...item }) => item) }, 15 * 60 * 1000);
+    const payload = setCachedValue(cacheKey, { results: [...movies, ...shows].sort((a, b) => b.popularity - a.popularity).slice(0, 24).map(({ popularity, ...item }) => item) }, 15 * 60 * 1000);
     res.set('Cache-Control', 'public, max-age=300');
     res.json(payload);
   } catch (error) {
@@ -1307,7 +1307,7 @@ app.get('/api/trending', async (_req, res) => {
     const today = new Date().toISOString().slice(0, 10);
     const results = (Array.isArray(data.results) ? data.results : [])
       .filter(item => ['movie', 'tv'].includes(item.media_type) && (item.media_type !== 'movie' || !item.release_date || item.release_date <= today))
-      .slice(0, 14)
+      .slice(0, 20)
       .map(item => ({
         tmdbId: String(item.id),
         mediaType: item.media_type,

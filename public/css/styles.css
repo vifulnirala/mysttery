@@ -576,16 +576,10 @@ html[data-theme="light"] .btn-danger:hover {
   transform: translateZ(0);
   will-change: scroll-position;
   contain: content;
-  scrollbar-width: thin;
-  scrollbar-color: var(--win-stroke-strong) transparent;
+  scrollbar-width: none;
 }
 
-.feed-row::-webkit-scrollbar { height: 6px; }
-.feed-row::-webkit-scrollbar-track { background: transparent; }
-.feed-row::-webkit-scrollbar-thumb {
-  background: var(--win-stroke-strong);
-  border-radius: 3px;
-}
+.feed-row::-webkit-scrollbar { display: none; }
 
 .feed-row > .card {
   flex: 0 0 176px;

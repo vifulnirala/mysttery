@@ -176,10 +176,115 @@
     startSpotlightAutoplay();
   }
 
+  function buildShelfCard(item) {
+    const card = document.createElement('article');
+    card.className = 'card home-feed-card';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', 'Open ' + (item.title || 'title'));
+
+    const posterWrap = document.createElement('div');
+    posterWrap.className = 'poster-wrap';
+
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = '';
+    const hasPoster = window.MysteryVaultImages?.hasRealImage(item.posterUrl);
+    img.src = hasPoster ? item.posterUrl : FALLBACK_POSTER;
+    if (item.tmdbId) {
+      img.dataset.tmdbId = item.tmdbId;
+      img.dataset.mediaType = item.mediaType || '';
+      if (!hasPoster) img.dataset.needsTmdbImage = '1';
+    }
+    img.onerror = () => {
+      img.onerror = null;
+      if (item.tmdbId && img.dataset.tmdbHydrated !== '1') {
+        window.MysteryVaultImages?.hydrateImageElement(img, {
+          tmdbId: item.tmdbId,
+          mediaType: item.mediaType,
+          kind: 'poster',
+          fallback: FALLBACK_POSTER
+        });
+      } else {
+        img.src = FALLBACK_POSTER;
+      }
+    };
+
+    const overlay = document.createElement('div');
+    overlay.className = 'poster-overlay';
+
+    const pill = document.createElement('span');
+    pill.className = 'provider-pill';
+    pill.textContent = item.mediaType === 'tv' ? 'TMDB · TV' : 'TMDB · Movie';
+
+    const play = document.createElement('span');
+    play.className = 'play-hint';
+    play.setAttribute('aria-hidden', 'true');
+    play.textContent = '▶';
+
+    const watchlistId = `tmdb:${item.mediaType}:${item.tmdbId}`;
+    const isSaved = Boolean(window.MysteryVault?.isWatchlisted?.(watchlistId));
+    const watchBtn = document.createElement('button');
+    watchBtn.type = 'button';
+    watchBtn.className = 'watchlist-toggle' + (isSaved ? ' active' : '');
+    watchBtn.dataset.homeWatchlist = '1';
+    watchBtn.dataset.watchlistId = watchlistId;
+    watchBtn.textContent = isSaved ? '★' : '☆';
+    watchBtn.setAttribute('aria-label', isSaved ? 'Remove from watchlist' : 'Add to watchlist');
+    watchBtn.title = isSaved ? 'Remove from watchlist' : 'Add to watchlist';
+    watchBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      if (!window.MysteryVault?.toggleWatchlistItem) return;
+      const saved = window.MysteryVault.toggleWatchlistItem(item, 'tmdb');
+      document.querySelectorAll(`.watchlist-toggle[data-watchlist-id="${CSS.escape(watchlistId)}"]`).forEach(btn => {
+        btn.classList.toggle('active', saved);
+        btn.textContent = saved ? '★' : '☆';
+        btn.setAttribute('aria-label', saved ? 'Remove from watchlist' : 'Add to watchlist');
+        btn.title = saved ? 'Remove from watchlist' : 'Add to watchlist';
+      });
+    });
+
+    posterWrap.append(img, overlay, pill, play, watchBtn);
+
+    const info = document.createElement('div');
+    info.className = 'card-info';
+
+    const title = document.createElement('div');
+    title.className = 'card-title';
+    title.textContent = item.title || 'Untitled';
+
+    const meta = document.createElement('div');
+    meta.className = 'meta-row';
+    const left = document.createElement('span');
+    left.textContent = [item.year, item.mediaType === 'tv' ? 'TV' : 'Movie'].filter(Boolean).join(' · ');
+    const right = document.createElement('span');
+    right.className = 'meta-tag';
+    right.textContent = item.mediaType === 'tv' ? 'Seasons' : 'Play';
+
+    meta.append(left, right);
+    info.append(title, meta);
+    card.append(posterWrap, info);
+
+    const open = () => window.MysteryVault?.openItem(item);
+    card.addEventListener('click', event => {
+      if (event.target.closest('.watchlist-toggle')) return;
+      open();
+    });
+    card.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+    return card;
+  }
+
   function renderShelf(grid, items, emptyText) {
     if (!grid) return;
     grid.replaceChildren();
     if (!Array.isArray(items) || !items.length) {
+      grid.dataset.circular = '0';
       const empty = document.createElement('div');
       empty.className = 'empty';
       empty.textContent = emptyText;
@@ -188,108 +293,20 @@
     }
 
     const fragment = document.createDocumentFragment();
-    items.forEach(item => {
-      const card = document.createElement('article');
-      card.className = 'card home-feed-card';
-      card.tabIndex = 0;
-      card.setAttribute('role', 'button');
-      card.setAttribute('aria-label', 'Open ' + (item.title || 'title'));
-
-      const posterWrap = document.createElement('div');
-      posterWrap.className = 'poster-wrap';
-
-      const img = document.createElement('img');
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.alt = '';
-      const hasPoster = window.MysteryVaultImages?.hasRealImage(item.posterUrl);
-      img.src = hasPoster ? item.posterUrl : FALLBACK_POSTER;
-      if (item.tmdbId) {
-        img.dataset.tmdbId = item.tmdbId;
-        img.dataset.mediaType = item.mediaType || '';
-        if (!hasPoster) img.dataset.needsTmdbImage = '1';
-      }
-      img.onerror = () => {
-        img.onerror = null;
-        if (item.tmdbId && img.dataset.tmdbHydrated !== '1') {
-          window.MysteryVaultImages?.hydrateImageElement(img, {
-            tmdbId: item.tmdbId,
-            mediaType: item.mediaType,
-            kind: 'poster',
-            fallback: FALLBACK_POSTER
-          });
-        } else {
-          img.src = FALLBACK_POSTER;
-        }
-      };
-
-      const overlay = document.createElement('div');
-      overlay.className = 'poster-overlay';
-
-      const pill = document.createElement('span');
-      pill.className = 'provider-pill';
-      pill.textContent = item.mediaType === 'tv' ? 'TMDB · TV' : 'TMDB · Movie';
-
-      const play = document.createElement('span');
-      play.className = 'play-hint';
-      play.setAttribute('aria-hidden', 'true');
-      play.textContent = '▶';
-
-      const watchlistId = `tmdb:${item.mediaType}:${item.tmdbId}`;
-      const isSaved = Boolean(window.MysteryVault?.isWatchlisted?.(watchlistId));
-      const watchBtn = document.createElement('button');
-      watchBtn.type = 'button';
-      watchBtn.className = 'watchlist-toggle' + (isSaved ? ' active' : '');
-      watchBtn.dataset.homeWatchlist = '1';
-      watchBtn.textContent = isSaved ? '★' : '☆';
-      watchBtn.setAttribute('aria-label', isSaved ? 'Remove from watchlist' : 'Add to watchlist');
-      watchBtn.title = isSaved ? 'Remove from watchlist' : 'Add to watchlist';
-      watchBtn.addEventListener('click', event => {
-        event.stopPropagation();
-        if (!window.MysteryVault?.toggleWatchlistItem) return;
-        const saved = window.MysteryVault.toggleWatchlistItem(item, 'tmdb');
-        watchBtn.classList.toggle('active', saved);
-        watchBtn.textContent = saved ? '★' : '☆';
-        watchBtn.setAttribute('aria-label', saved ? 'Remove from watchlist' : 'Add to watchlist');
-        watchBtn.title = saved ? 'Remove from watchlist' : 'Add to watchlist';
+    items.forEach(item => fragment.append(buildShelfCard(item)));
+    // Duplicate the sequence once so scrolling forward past the last title
+    // continues seamlessly into the first title in the same direction (clock-face loop).
+    const enableCircular = items.length >= 6;
+    if (enableCircular) {
+      items.forEach(item => {
+        const clone = buildShelfCard(item);
+        clone.dataset.loopClone = '1';
+        fragment.append(clone);
       });
-
-      posterWrap.append(img, overlay, pill, play, watchBtn);
-
-      const info = document.createElement('div');
-      info.className = 'card-info';
-
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.textContent = item.title || 'Untitled';
-
-      const meta = document.createElement('div');
-      meta.className = 'meta-row';
-      const left = document.createElement('span');
-      left.textContent = [item.year, item.mediaType === 'tv' ? 'TV' : 'Movie'].filter(Boolean).join(' · ');
-      const right = document.createElement('span');
-      right.className = 'meta-tag';
-      right.textContent = item.mediaType === 'tv' ? 'Seasons' : 'Play';
-
-      meta.append(left, right);
-      info.append(title, meta);
-      card.append(posterWrap, info);
-      fragment.append(card);
-
-      const open = () => window.MysteryVault?.openItem(item);
-      card.addEventListener('click', event => {
-        if (event.target.closest('.watchlist-toggle')) return;
-        open();
-      });
-      card.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          open();
-        }
-      });
-    });
-
+    }
+    grid.dataset.circular = enableCircular ? '1' : '0';
     grid.append(fragment);
+    grid.scrollLeft = 0;
     window.MysteryVaultImages?.hydrateMissingImages(grid);
   }
 
@@ -379,11 +396,33 @@
     feeds.forEach(loadGenreFeed);
   }
 
-  // Attach looping left/right scroll buttons to every horizontal shelf (.feed-row).
+  // Attach seamless circular (clock-face) horizontal scrolling to every shelf (.feed-row).
   document.querySelectorAll('.section').forEach(section => {
     const row = section.querySelector('.feed-row');
     const head = section.querySelector('.section-head');
     if (!row || !head || head.querySelector('.shelf-scroll-controls')) return;
+
+    const getLoopSpan = () => (row.dataset.circular === '1' ? row.scrollWidth / 2 : 0);
+
+    const normalizeLoop = () => {
+      const span = getLoopSpan();
+      if (span <= 0) return;
+      if (row.scrollLeft >= span) {
+        row.scrollLeft -= span;
+      }
+    };
+
+    // Normalize after smooth scroll finishes so animations never get cut short at the seam.
+    row.addEventListener('scrollend', normalizeLoop, { passive: true });
+
+    // Also wrap proactively if continuous trackpad/wheel scrolling nears the far edge of cycle 2.
+    row.addEventListener('scroll', () => {
+      const span = getLoopSpan();
+      if (span <= 0) return;
+      if (row.scrollLeft >= (row.scrollWidth - row.clientWidth - 40)) {
+        row.scrollLeft -= span;
+      }
+    }, { passive: true });
 
     const controls = document.createElement('div');
     controls.className = 'shelf-scroll-controls';
@@ -401,16 +440,21 @@
     next.textContent = '›';
 
     const scrollRow = dir => {
+      const step = Math.max(360, Math.round(row.clientWidth * 0.72));
+      const span = getLoopSpan();
+      if (span > 0) {
+        if (dir < 0 && row.scrollLeft < step) {
+          // Teleport forward by one identical cycle before gliding left seamlessly.
+          row.scrollLeft += span;
+        } else if (dir > 0 && row.scrollLeft >= span) {
+          row.scrollLeft -= span;
+        }
+        row.scrollBy({ left: dir * step, behavior: 'smooth' });
+        return;
+      }
       const maxScroll = row.scrollWidth - row.clientWidth;
       if (maxScroll <= 12) return;
-      const step = Math.max(360, Math.round(row.clientWidth * 0.72));
-      if (dir > 0) {
-        if (row.scrollLeft >= maxScroll - 10) row.scrollTo({ left: 0, behavior: 'smooth' });
-        else row.scrollBy({ left: step, behavior: 'smooth' });
-      } else {
-        if (row.scrollLeft <= 10) row.scrollTo({ left: maxScroll, behavior: 'smooth' });
-        else row.scrollBy({ left: -step, behavior: 'smooth' });
-      }
+      row.scrollBy({ left: dir * step, behavior: 'smooth' });
     };
 
     prev.addEventListener('click', () => scrollRow(-1));
