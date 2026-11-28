@@ -396,7 +396,7 @@
     function saveTorrentProgress(force = false) {
       if (currentPlaybackMode !== 'torrent' || !activeTorrentMeta || !window.MysteryVaultContinue) return;
       const now = Date.now();
-      if (!force && now - lastProgressSaveAt < 5000) return;
+      if (!force && now - lastProgressSaveAt < 30000) return;
       lastProgressSaveAt = now;
       window.MysteryVaultContinue.upsert({
         id: activeTorrentMeta.id || `torrent:${activeTorrentMeta.source}:${activeTorrentMeta.fileIndex ?? 0}`,
@@ -471,6 +471,7 @@
       externalFrame.classList.add('hidden');
       video.classList.remove('hidden');
       hideModal(playerModal);
+      renderHomeContinueWatching();
       if (closingMode === 'external') {
         setStatus('External player closed.', 'success');
         return;
@@ -906,7 +907,9 @@
       window.MysteryVaultImages?.hydrateMissingImages(homeContinueGrid);
     }
 
-    window.addEventListener('mystery-vault:continue-watching-updated', renderHomeContinueWatching);
+    window.addEventListener('mystery-vault:continue-watching-updated', () => {
+      if (!playerModal.classList.contains('open')) renderHomeContinueWatching();
+    });
 
     async function initializeApp() {
       if (window.mysteryVault?.getWatchlist) {

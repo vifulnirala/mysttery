@@ -9,7 +9,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Reduce idle CPU spikes (mDNS/Cast MediaRouter) and cap Chromium/V8 memory footprint.
 app.commandLine.appendSwitch('disable-features', 'MediaRouter');
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
 const isWindows = process.platform === 'win32';
 let mainWindow = null;
 let serverInfo = null;

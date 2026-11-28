@@ -309,6 +309,14 @@
     grid.dataset.circular = enableCircular ? '1' : '0';
     grid.append(fragment);
     grid.scrollLeft = 0;
+    grid._loopSpan = 0;
+    if (enableCircular) {
+      requestAnimationFrame(() => {
+        const firstCard = grid.firstElementChild;
+        const firstClone = grid.querySelector('[data-loop-clone="1"]');
+        grid._loopSpan = (firstCard && firstClone) ? Math.max(0, firstClone.offsetLeft - firstCard.offsetLeft) : 0;
+      });
+    }
     window.MysteryVaultImages?.hydrateMissingImages(grid);
   }
 
@@ -404,13 +412,15 @@
     const head = section.querySelector('.section-head');
     if (!row || !head || head.querySelector('.shelf-scroll-controls')) return;
 
-    const getLoopSpan = () => {
-      if (row.dataset.circular !== '1') return 0;
+    const measureLoopSpan = () => {
+      if (row.dataset.circular !== '1') { row._loopSpan = 0; return 0; }
       const firstCard = row.firstElementChild;
       const firstClone = row.querySelector('[data-loop-clone="1"]');
-      if (!firstCard || !firstClone) return 0;
-      return Math.max(0, firstClone.offsetLeft - firstCard.offsetLeft);
+      row._loopSpan = (firstCard && firstClone) ? Math.max(0, firstClone.offsetLeft - firstCard.offsetLeft) : 0;
+      return row._loopSpan;
     };
+    const getLoopSpan = () => row._loopSpan || measureLoopSpan();
+    window.addEventListener('resize', () => { row._loopSpan = 0; }, { passive: true });
 
     const normalizeLoop = () => {
       const span = getLoopSpan();
