@@ -139,7 +139,7 @@
   function startSpotlightAutoplay() {
     if (spotlightTimer || !spotlightBanner) return;
     spotlightTimer = setInterval(() => {
-      if (spotlightPaused || document.visibilityState !== 'visible') return;
+      if (spotlightPaused || !document.hasFocus() || document.visibilityState !== 'visible') return;
       showSpotlightSlide(activeSlideIndex + 1);
     }, 7500);
   }
@@ -176,10 +176,11 @@
     startSpotlightAutoplay();
   }
 
-  function buildShelfCard(item) {
+  function buildShelfCard(item, itemIndex) {
     const card = document.createElement('article');
     card.className = 'card home-feed-card';
     card.tabIndex = 0;
+    card.dataset.shelfIdx = String(itemIndex);
     card.setAttribute('role', 'button');
     card.setAttribute('aria-label', 'Open ' + (item.title || 'title'));
 
@@ -197,22 +198,6 @@
       img.dataset.mediaType = item.mediaType || '';
       if (!hasPoster) img.dataset.needsTmdbImage = '1';
     }
-    img.onerror = () => {
-      img.onerror = null;
-      if (item.tmdbId && img.dataset.tmdbHydrated !== '1') {
-        window.MysteryVaultImages?.hydrateImageElement(img, {
-          tmdbId: item.tmdbId,
-          mediaType: item.mediaType,
-          kind: 'poster',
-          fallback: FALLBACK_POSTER
-        });
-      } else {
-        img.src = FALLBACK_POSTER;
-      }
-    };
-
-    const overlay = document.createElement('div');
-    overlay.className = 'poster-overlay';
 
     const pill = document.createElement('span');
     pill.className = 'provider-pill';
@@ -233,19 +218,8 @@
     watchBtn.textContent = isSaved ? '★' : '☆';
     watchBtn.setAttribute('aria-label', isSaved ? 'Remove from watchlist' : 'Add to watchlist');
     watchBtn.title = isSaved ? 'Remove from watchlist' : 'Add to watchlist';
-    watchBtn.addEventListener('click', event => {
-      event.stopPropagation();
-      if (!window.MysteryVault?.toggleWatchlistItem) return;
-      const saved = window.MysteryVault.toggleWatchlistItem(item, 'tmdb');
-      document.querySelectorAll(`.watchlist-toggle[data-watchlist-id="${CSS.escape(watchlistId)}"]`).forEach(btn => {
-        btn.classList.toggle('active', saved);
-        btn.textContent = saved ? '★' : '☆';
-        btn.setAttribute('aria-label', saved ? 'Remove from watchlist' : 'Add to watchlist');
-        btn.title = saved ? 'Remove from watchlist' : 'Add to watchlist';
-      });
-    });
 
-    posterWrap.append(img, overlay, pill, play, watchBtn);
+    posterWrap.append(img, pill, play, watchBtn);
 
     const info = document.createElement('div');
     info.className = 'card-info';
@@ -265,25 +239,50 @@
     meta.append(left, right);
     info.append(title, meta);
     card.append(posterWrap, info);
-
-    const open = () => window.MysteryVault?.openItem(item);
-    card.addEventListener('click', event => {
-      if (event.target.closest('.watchlist-toggle')) return;
-      open();
-    });
-    card.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        open();
-      }
-    });
     return card;
+  }
+
+  function bindShelfDelegation(grid) {
+    if (grid.dataset.delegated === '1') return;
+    grid.dataset.delegated = '1';
+    grid.addEventListener('click', event => {
+      const watchBtn = event.target.closest('.watchlist-toggle[data-home-watchlist="1"]');
+      const card = event.target.closest('.home-feed-card');
+      if (!card) return;
+      const item = grid._shelfItems?.[Number(card.dataset.shelfIdx)];
+      if (!item) return;
+      if (watchBtn) {
+        event.stopPropagation();
+        if (!window.MysteryVault?.toggleWatchlistItem) return;
+        const saved = window.MysteryVault.toggleWatchlistItem(item, 'tmdb');
+        const watchlistId = watchBtn.dataset.watchlistId || '';
+        document.querySelectorAll(`.watchlist-toggle[data-watchlist-id="${CSS.escape(watchlistId)}"]`).forEach(btn => {
+          btn.classList.toggle('active', saved);
+          btn.textContent = saved ? '★' : '☆';
+          btn.setAttribute('aria-label', saved ? 'Remove from watchlist' : 'Add to watchlist');
+          btn.title = saved ? 'Remove from watchlist' : 'Add to watchlist';
+        });
+        return;
+      }
+      window.MysteryVault?.openItem(item);
+    });
+    grid.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const card = event.target.closest('.home-feed-card');
+      if (!card) return;
+      const item = grid._shelfItems?.[Number(card.dataset.shelfIdx)];
+      if (!item) return;
+      event.preventDefault();
+      window.MysteryVault?.openItem(item);
+    });
   }
 
   function renderShelf(grid, items, emptyText) {
     if (!grid) return;
+    bindShelfDelegation(grid);
     grid.replaceChildren();
     if (!Array.isArray(items) || !items.length) {
+      grid._shelfItems = [];
       grid.dataset.circular = '0';
       const empty = document.createElement('div');
       empty.className = 'empty';
@@ -292,17 +291,20 @@
       return;
     }
 
+    grid._shelfItems = items;
     const fragment = document.createDocumentFragment();
-    items.forEach(item => fragment.append(buildShelfCard(item)));
-    // Duplicate the sequence once so scrolling forward past the last title
-    // continues seamlessly into the first title in the same direction (clock-face loop).
+    items.forEach((item, idx) => fragment.append(buildShelfCard(item, idx)));
+
+    // Clone only enough head cards (up to 10) to span a widescreen viewport cleanly
+    // for clock-face looping — cuts duplicated DOM nodes & decoded images by ~60%.
     const enableCircular = items.length >= 6;
     if (enableCircular) {
-      items.forEach(item => {
-        const clone = buildShelfCard(item);
+      const cloneCount = Math.min(items.length, 10);
+      for (let i = 0; i < cloneCount; i += 1) {
+        const clone = buildShelfCard(items[i], i);
         clone.dataset.loopClone = '1';
         fragment.append(clone);
-      });
+      }
     }
     grid.dataset.circular = enableCircular ? '1' : '0';
     grid.append(fragment);
@@ -402,7 +404,13 @@
     const head = section.querySelector('.section-head');
     if (!row || !head || head.querySelector('.shelf-scroll-controls')) return;
 
-    const getLoopSpan = () => (row.dataset.circular === '1' ? row.scrollWidth / 2 : 0);
+    const getLoopSpan = () => {
+      if (row.dataset.circular !== '1') return 0;
+      const firstCard = row.firstElementChild;
+      const firstClone = row.querySelector('[data-loop-clone="1"]');
+      if (!firstCard || !firstClone) return 0;
+      return Math.max(0, firstClone.offsetLeft - firstCard.offsetLeft);
+    };
 
     const normalizeLoop = () => {
       const span = getLoopSpan();

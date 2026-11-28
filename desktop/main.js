@@ -5,6 +5,11 @@ import fs from 'node:fs';
 import dotenv from 'dotenv';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Reduce idle CPU spikes (mDNS/Cast MediaRouter) and cap Chromium/V8 memory footprint.
+app.commandLine.appendSwitch('disable-features', 'MediaRouter');
+app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
 const isWindows = process.platform === 'win32';
 let mainWindow = null;
 let serverInfo = null;
@@ -316,6 +321,9 @@ async function createWindow() {
   });
 
   await mainWindow.loadURL(`http://127.0.0.1:${serverInfo.port}`);
+  mainWindow.on('minimize', () => {
+    void mainWindow?.webContents?.session?.clearCodeCaches?.({}).catch?.(() => {});
+  });
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 

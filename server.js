@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const APP_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PORT = 3000;
-const TORRENT_MAX_PEERS = Math.max(8, Math.min(40, Number(process.env.TORRENT_MAX_PEERS) || 20));
+const TORRENT_MAX_PEERS = Math.max(8, Math.min(32, Number(process.env.TORRENT_MAX_PEERS) || 16));
 const TORRENT_CACHE_CONFIG_DIR = path.join(os.homedir(), '.mystery-vault');
 const TORRENT_CACHE_CONFIG_PATH = path.join(TORRENT_CACHE_CONFIG_DIR, 'torrent-cache-location.json');
 function readTorrentCachePath() {
@@ -23,7 +23,29 @@ let torrentCachePath = readTorrentCachePath();
 // Lazily initialize WebTorrent only when a user opens a torrent so browsing
 // TMDB, Watchlist, or Settings incurs zero DHT/LSD background CPU or sockets.
 let torrentClient = null;
+let torrentClientIdleTimer = null;
+function cancelTorrentClientIdleTeardown() {
+  if (torrentClientIdleTimer) {
+    clearTimeout(torrentClientIdleTimer);
+    torrentClientIdleTimer = null;
+  }
+}
+function scheduleTorrentClientIdleTeardown() {
+  cancelTorrentClientIdleTeardown();
+  if (!torrentClient || activeTorrents.size > 0) return;
+  torrentClientIdleTimer = setTimeout(() => {
+    torrentClientIdleTimer = null;
+    if (activeTorrents.size === 0 && torrentClient) {
+      const clientToClose = torrentClient;
+      torrentClient = null;
+      try { clientToClose.destroy(); } catch (_) {}
+      console.log('[Torrent Lifecycle] Destroyed idle WebTorrent client to free CPU and RAM.');
+    }
+  }, 60 * 1000);
+  torrentClientIdleTimer.unref?.();
+}
 function getTorrentClient() {
+  cancelTorrentClientIdleTeardown();
   if (!torrentClient) {
     torrentClient = new WebTorrent({
       maxConns: TORRENT_MAX_PEERS,
@@ -38,7 +60,7 @@ app.use(express.json());
 app.use(express.static(path.join(APP_ROOT, 'public'), { etag: true, maxAge: '1h' }));
 
 // Bounded in-memory TTL cache for read-heavy TMDB/discovery endpoints.
-const RESPONSE_CACHE_MAX = 120;
+const RESPONSE_CACHE_MAX = 60;
 const responseCache = new Map();
 function getCachedValue(key) {
   const entry = responseCache.get(key);
@@ -1572,9 +1594,12 @@ function ensureCleanupTimer() {
   dynamicCleanupInterval.unref?.();
 }
 function stopCleanupTimerIfIdle() {
-  if (activeTorrents.size === 0 && dynamicCleanupInterval) {
-    clearInterval(dynamicCleanupInterval);
-    dynamicCleanupInterval = null;
+  if (activeTorrents.size === 0) {
+    if (dynamicCleanupInterval) {
+      clearInterval(dynamicCleanupInterval);
+      dynamicCleanupInterval = null;
+    }
+    scheduleTorrentClientIdleTeardown();
   }
 }
 
@@ -1616,6 +1641,7 @@ export async function closeServer() {
   await Promise.all([...activeTorrents.entries()].map(([key, entry]) => destroyTorrentEntry(key, entry)));
   if (activeHttpServer?.listening) await new Promise(resolve => activeHttpServer.close(() => resolve()));
   activeHttpServer = null;
+  cancelTorrentClientIdleTeardown();
   if (torrentClient) {
     try { await torrentClient.destroy(); } catch (_) {}
     torrentClient = null;

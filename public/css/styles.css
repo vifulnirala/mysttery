@@ -573,9 +573,7 @@ html[data-theme="light"] .btn-danger:hover {
   overflow-y: hidden;
   padding: 2px 2px 10px;
   overscroll-behavior-x: contain;
-  transform: translateZ(0);
-  will-change: scroll-position;
-  contain: content;
+  contain: layout style;
   scrollbar-width: none;
 }
 

@@ -430,6 +430,7 @@
         fileName: fileName || '',
         id: (meta && meta.id) || `torrent:${source}:${fileIndex}`
       };
+      externalFrame.src = 'about:blank';
       externalFrame.removeAttribute('src');
       externalFrame.classList.add('hidden');
       externalPlayerControls.classList.add('hidden');
@@ -465,6 +466,7 @@
       video.pause();
       video.removeAttribute('src');
       video.load();
+      externalFrame.src = 'about:blank';
       externalFrame.removeAttribute('src');
       externalFrame.classList.add('hidden');
       video.classList.remove('hidden');
