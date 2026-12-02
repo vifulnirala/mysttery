@@ -26,9 +26,15 @@
     const episodePickerModal = document.getElementById('episode-picker-modal');
     const episodePickerContent = document.getElementById('episode-picker-content');
     let externalProviders = [];
+    let animeProviders = [];
     let activeExternalPayload = null;
     let activeExternalTitle = '';
     let activeExternalServerId = null;
+    let activeAnimeServerId = 'vidlink';
+    let activeAnimeTrack = 'sub';
+    let activeAnimeQueries = null;
+    const animeTrackLabel = document.getElementById('anime-track-label');
+    const animeTrackSelect = document.getElementById('anime-track-select');
     const playerTip = document.getElementById('player-tip');
     let currentPlaybackMode = 'torrent';
     let activeTorrentMeta = null;
@@ -493,6 +499,10 @@
       })
       .then(config => {
         externalProviders = Array.isArray(config.providers) ? config.providers : [];
+        animeProviders = Array.isArray(config.animeProviders) ? config.animeProviders : [
+          { id: 'vidlink', name: 'VidLink (Anime)' },
+          { id: 'animeembed', name: 'AnimeEmbed' }
+        ];
         externalStatus.textContent = externalProviders.length
           ? 'Configured servers: ' + externalProviders.map(provider => provider.name).join(', ') + '.'
           : 'No valid external servers found. Check EMBED_SERVERS and each EMBED_<ID>_* setting.';
@@ -506,28 +516,64 @@
 
 
     async function playExternalPlayer(payload, displayTitle = '', serverId = '', meta = null) {
-      activeExternalPayload = { ...payload, ...(meta ? { _meta: meta } : {}) }; activeExternalTitle = displayTitle;
+      const mergedMeta = meta || payload?._meta || activeExternalPayload?._meta || {};
+      const isAnimeTitle = Boolean(payload?.isAnime || mergedMeta?.isAnime);
+      const requestTitle = payload?.title || mergedMeta?.title || displayTitle || '';
+      const requestYear = payload?.year || mergedMeta?.year || '';
+      const subOrDub = payload?.subOrDub || activeAnimeTrack || 'sub';
+      activeExternalPayload = {
+        ...payload,
+        title: requestTitle,
+        year: requestYear,
+        isAnime: isAnimeTitle,
+        subOrDub,
+        _meta: mergedMeta
+      };
+      activeExternalTitle = displayTitle;
       await externalConfigPromise;
-      const requestedServer = serverId || activeExternalServerId || externalProviders[0]?.id || '';
-      externalStatus.textContent = 'Preparing external player…';
+      const requestedServer = serverId || (isAnimeTitle ? activeAnimeServerId : (activeExternalServerId || externalProviders[0]?.id || ''));
+      externalStatus.textContent = isAnimeTitle ? 'Looking up MAL ID via Jikan…' : 'Preparing external player…';
       externalPlayerControls.classList.add('hidden'); externalServerStatus.textContent = ''; playerEpisodeStatus.textContent = '';
       try {
+        const { _meta, ...cleanPayload } = activeExternalPayload;
         const response = await fetch('/api/external-player', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...payload, serverId: requestedServer })
+          body: JSON.stringify({ ...cleanPayload, serverId: requestedServer })
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not prepare external playback.');
-        currentPlaybackMode = 'external'; activeExternalServerId = result.providerId;
+        currentPlaybackMode = 'external';
+        const usingAnime = Boolean(result.isAnime && result.malId);
+        activeAnimeQueries = usingAnime ? (result.animeQueries || null) : null;
+        if (usingAnime) {
+          activeAnimeServerId = result.providerId;
+          activeAnimeTrack = result.subOrDub || subOrDub;
+          activeExternalPayload.isAnime = true;
+          activeExternalPayload.subOrDub = activeAnimeTrack;
+        } else {
+          activeExternalServerId = result.providerId;
+        }
         video.pause(); video.removeAttribute('src'); video.load(); video.classList.add('hidden');
         externalFrame.classList.remove('hidden'); externalFrame.title = `${result.providerName} external player`;
         applyExternalSandbox();
         nowPlaying.textContent = displayTitle || `External player · ${payload.id}`;
-        playerTip.textContent = `Embedded provider: ${result.providerName}. The provider controls playback and availability.`;
-        if (!externalProviders.length) externalProviders = [{ id: result.providerId, name: result.providerName }];
+        playerTip.textContent = usingAnime
+          ? `Embedded provider: ${result.providerName} · MAL #${result.malId} (${activeAnimeTrack.toUpperCase()}). Switch between VidLink and AnimeEmbed above.`
+          : `Embedded provider: ${result.providerName}. The provider controls playback and availability.`;
+        const dropdownProviders = usingAnime
+          ? (Array.isArray(result.providers) && result.providers.length ? result.providers : animeProviders)
+          : (externalProviders.length ? externalProviders : [{ id: result.providerId, name: result.providerName }]);
         externalServerSelect.replaceChildren();
-        externalProviders.forEach(provider => { const option = document.createElement('option'); option.value = provider.id; option.textContent = provider.name; externalServerSelect.append(option); });
+        dropdownProviders.forEach(provider => {
+          const option = document.createElement('option');
+          option.value = provider.id;
+          option.textContent = provider.name;
+          externalServerSelect.append(option);
+        });
         externalServerSelect.value = result.providerId;
+        animeTrackLabel?.classList.toggle('hidden', !usingAnime);
+        animeTrackSelect?.classList.toggle('hidden', !usingAnime);
+        if (animeTrackSelect && usingAnime) animeTrackSelect.value = activeAnimeTrack;
         const isTv = payload.mediaType === 'tv';
         externalEpisodeControl.classList.toggle('hidden', !isTv);
         playerSeasonInput.value = String(payload.season ?? 1);
@@ -535,16 +581,17 @@
         showModal(playerModal);
         // Set src only after opening the modal so a fast iframe load cannot beat the load handler.
         externalFrame.src = result.url;
-        externalStatus.textContent = `Opened ${result.providerName}${displayTitle ? ` for ${displayTitle}` : ''}.`;
+        externalStatus.textContent = usingAnime
+          ? `Opened ${result.providerName} (MAL #${result.malId})${displayTitle ? ` for ${displayTitle}` : ''}.`
+          : `Opened ${result.providerName}${displayTitle ? ` for ${displayTitle}` : ''}.`;
         if (window.MysteryVaultContinue && payload?.id && payload?.mediaType) {
-          const itemMeta = meta || activeExternalPayload?._meta || {};
           window.MysteryVaultContinue.upsert({
             id: `tmdb:${payload.mediaType}:${payload.id}`,
             mode: 'external',
-            title: itemMeta.title || displayTitle || `Title ${payload.id}`,
-            year: itemMeta.year || '',
-            poster: itemMeta.posterUrl || itemMeta.poster || '',
-            backdropUrl: itemMeta.backdropUrl || '',
+            title: mergedMeta.title || displayTitle || `Title ${payload.id}`,
+            year: mergedMeta.year || '',
+            poster: mergedMeta.posterUrl || mergedMeta.poster || '',
+            backdropUrl: mergedMeta.backdropUrl || '',
             tmdbId: String(payload.id),
             mediaType: payload.mediaType,
             season: payload.mediaType === 'tv' ? Number(payload.season ?? 1) : null,
@@ -553,7 +600,10 @@
             provider: result.providerName || 'TMDB'
           });
         }
-      } catch (error) { externalStatus.textContent = error.message || 'Could not open external player.'; }
+      } catch (error) {
+        externalStatus.textContent = error.message || 'Could not open external player.';
+        setStatus(error.message || 'Could not open external player.', 'error');
+      }
     }
 
     function applyExternalSandbox() {
@@ -568,14 +618,28 @@
     externalFrame.addEventListener('load', () => {
       if (currentPlaybackMode === 'external' && playerModal.classList.contains('open')) {
         externalPlayerControls.classList.remove('hidden');
-        externalServerControl.classList.toggle('hidden', externalProviders.length < 2);
+        externalServerControl.classList.toggle('hidden', externalServerSelect.options.length < 2);
       }
     });
     externalServerSelect.addEventListener('change', async () => {
       if (!activeExternalPayload || !externalServerSelect.value) return;
+      const nextServer = externalServerSelect.value;
+      if (activeAnimeQueries && activeAnimeQueries[nextServer]) {
+        activeAnimeServerId = nextServer;
+        externalFrame.src = activeAnimeQueries[nextServer];
+        const label = externalServerSelect.options[externalServerSelect.selectedIndex]?.text || nextServer;
+        externalServerStatus.textContent = `Using ${label}.`;
+        return;
+      }
       externalServerStatus.textContent = 'Switching server…';
-      await playExternalPlayer(activeExternalPayload, activeExternalTitle, externalServerSelect.value);
+      await playExternalPlayer(activeExternalPayload, activeExternalTitle, nextServer);
       externalServerStatus.textContent = `Using ${externalServerSelect.options[externalServerSelect.selectedIndex]?.text || 'selected server'}.`;
+    });
+    animeTrackSelect?.addEventListener('change', async () => {
+      if (!activeExternalPayload) return;
+      activeAnimeTrack = animeTrackSelect.value === 'dub' ? 'dub' : 'sub';
+      externalServerStatus.textContent = `Switching to ${activeAnimeTrack.toUpperCase()}…`;
+      await playExternalPlayer({ ...activeExternalPayload, subOrDub: activeAnimeTrack }, activeExternalTitle, externalServerSelect.value || activeAnimeServerId);
     });
     document.getElementById('player-episode-apply').addEventListener('click', async () => {
       if (!activeExternalPayload || activeExternalPayload.mediaType !== 'tv') return;

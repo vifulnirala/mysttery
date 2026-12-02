@@ -307,6 +307,11 @@
         <div class="external-server-control" id="external-server-control">
           <label for="external-server-select">Player server</label>
           <select id="external-server-select" class="select-control"></select>
+          <label class="hidden" id="anime-track-label" for="anime-track-select">Audio</label>
+          <select id="anime-track-select" class="select-control hidden" aria-label="Anime audio track">
+            <option value="sub">Sub</option>
+            <option value="dub">Dub</option>
+          </select>
           <span id="external-server-status" role="status" aria-live="polite"></span>
           <span id="external-provider-status" role="status" aria-live="polite"></span>
         </div>

@@ -40,7 +40,7 @@ jobs:
           if (-not $env:TMDB_READ_TOKEN) { throw 'TMDB_READ_TOKEN secret is not configured.' }
           $lines = @(
             ('TMDB_API_READ_ACCESS_TOKEN="' + ($env:TMDB_READ_TOKEN -replace '\\', '\\\\' -replace '"', '\\"') + '"'),
-            'EMBED_SERVERS="vidcore,vidsrc"',
+            'EMBED_SERVERS="vidcore,vidsrc,twoembed,vsembed,vidlink"',
             'EMBED_VIDCORE_NAME="Vidcore"',
             'EMBED_VIDCORE_BASE_URL="https://vidcore.org"',
             'EMBED_VIDCORE_MOVIE_PATH_TEMPLATE="/embed/movie/{id}"',
@@ -48,7 +48,19 @@ jobs:
             'EMBED_VIDSRC_NAME="Vidsrc"',
             'EMBED_VIDSRC_BASE_URL="https://vidsrc.mov"',
             'EMBED_VIDSRC_MOVIE_PATH_TEMPLATE="/embed/movie/{id}"',
-            'EMBED_VIDSRC_TV_PATH_TEMPLATE="/embed/tv/{id}/{season}/{episode}"'
+            'EMBED_VIDSRC_TV_PATH_TEMPLATE="/embed/tv/{id}/{season}/{episode}"',
+            'EMBED_TWOEMBED_NAME="2Embed"',
+            'EMBED_TWOEMBED_BASE_URL="https://www.2embed.cc"',
+            'EMBED_TWOEMBED_MOVIE_PATH_TEMPLATE="/embed/{id}"',
+            'EMBED_TWOEMBED_TV_PATH_TEMPLATE="/embedtv/{id}&s={season}&e={episode}"',
+            'EMBED_VSEMBED_NAME="VSEmbed"',
+            'EMBED_VSEMBED_BASE_URL="https://vsembed.su"',
+            'EMBED_VSEMBED_MOVIE_PATH_TEMPLATE="/embed/movie/{id}"',
+            'EMBED_VSEMBED_TV_PATH_TEMPLATE="/embed/tv/{id}/{season}/{episode}"',
+            'EMBED_VIDLINK_NAME="VidLink"',
+            'EMBED_VIDLINK_BASE_URL="https://vidlink.pro"',
+            'EMBED_VIDLINK_MOVIE_PATH_TEMPLATE="/movie/{id}"',
+            'EMBED_VIDLINK_TV_PATH_TEMPLATE="/tv/{id}/{season}/{episode}"'
           )
           Set-Content -Path runtime.env -Value ($lines -join "`n") -Encoding UTF8
           Write-Host 'Prepared TMDB and external player runtime configuration.'

@@ -154,11 +154,71 @@ function readStoredEmbedEnv() {
   }
   return storedEmbedEnvCache;
 }
+const BUILTIN_EMBED_PROVIDERS = [
+  {
+    id: 'vidcore',
+    name: 'Vidcore',
+    base: new URL('https://vidcore.org'),
+    moviePath: '/embed/movie/{id}',
+    tvPath: '/embed/tv/{id}/{season}/{episode}',
+    idType: ''
+  },
+  {
+    id: 'vidsrc',
+    name: 'Vidsrc',
+    base: new URL('https://vidsrc.mov'),
+    moviePath: '/embed/movie/{id}',
+    tvPath: '/embed/tv/{id}/{season}/{episode}',
+    idType: ''
+  },
+  {
+    id: 'twoembed',
+    name: '2Embed',
+    base: new URL('https://www.2embed.cc'),
+    moviePath: '/embed/{id}',
+    tvPath: '/embedtv/{id}&s={season}&e={episode}',
+    idType: ''
+  },
+  {
+    id: 'vsembed',
+    name: 'VSEmbed',
+    base: new URL('https://vsembed.su'),
+    moviePath: '/embed/movie/{id}',
+    tvPath: '/embed/tv/{id}/{season}/{episode}',
+    idType: ''
+  },
+  {
+    id: 'vidlink',
+    name: 'VidLink',
+    base: new URL('https://vidlink.pro'),
+    moviePath: '/movie/{id}',
+    tvPath: '/tv/{id}/{season}/{episode}',
+    animePath: '/anime/{id}/{episode}/{subOrDub}?fallback=true',
+    idType: ''
+  }
+];
+
+const ANIME_EMBED_PROVIDERS = [
+  {
+    id: 'vidlink',
+    name: 'VidLink (Anime)',
+    base: new URL('https://vidlink.pro'),
+    animePath: '/anime/{id}/{episode}/{subOrDub}?fallback=true'
+  },
+  {
+    id: 'animeembed',
+    name: 'AnimeEmbed',
+    base: new URL('https://animeembed.com'),
+    animePath: '/embed/mal/{id}/{episode}?track={subOrDub}'
+  }
+];
+
 function readEmbedProviders() {
   const env = readStoredEmbedEnv() || process.env;
   const ids = String(env.EMBED_SERVERS || '').split(',').map(value => value.trim()).filter(Boolean);
   const providerIds = ids.length ? ids : ['default'];
   const providers = [];
+  const seen = new Set();
 
   for (const id of providerIds) {
     if (!/^[a-z0-9_-]{1,32}$/i.test(id)) continue;
@@ -188,9 +248,20 @@ function readEmbedProviders() {
       }
 
       const idType = String(env[prefix + 'ID_TYPE'] || '').trim().toLowerCase();
-      if (valid) providers.push({ id, name, base, moviePath, tvPath, idType });
+      if (valid && !seen.has(id.toLowerCase())) {
+        seen.add(id.toLowerCase());
+        providers.push({ id, name, base, moviePath, tvPath, idType });
+      }
     } catch (_) {
       // Ignore invalid entries; keep valid servers available.
+    }
+  }
+
+  // Always ensure the hardcoded desktop servers (2Embed, VSEmbed, VidLink, etc.) are present.
+  for (const builtin of BUILTIN_EMBED_PROVIDERS) {
+    if (!seen.has(builtin.id.toLowerCase())) {
+      seen.add(builtin.id.toLowerCase());
+      providers.push(builtin);
     }
   }
 
@@ -1059,9 +1130,196 @@ app.delete('/api/embed-servers/:id',(req,res)=>{const id=String(req.params.id||'
 
 app.get('/api/embed-config', (_req, res) => {
   const providers = readEmbedProviders();
-  res.json({ enabled: providers.length > 0, providerName: providers[0]?.name || null,
+  res.json({
+    enabled: providers.length > 0,
+    providerName: providers[0]?.name || null,
     defaultProviderId: providers[0]?.id || null,
-    providers: providers.map(({ id, name }) => ({ id, name })) });
+    providers: providers.map(({ id, name }) => ({ id, name })),
+    animeProviders: ANIME_EMBED_PROVIDERS.map(({ id, name }) => ({ id, name }))
+  });
+});
+
+function isTmdbAnimeItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  const genreIds = Array.isArray(item.genre_ids)
+    ? item.genre_ids.map(Number)
+    : Array.isArray(item.genres)
+      ? item.genres.map(g => Number(g?.id ?? g))
+      : [];
+  const hasAnimation = genreIds.includes(16);
+  if (!hasAnimation) return false;
+  const origLang = String(item.original_language || '').toLowerCase();
+  const countries = Array.isArray(item.origin_country)
+    ? item.origin_country.map(c => String(c).toUpperCase())
+    : Array.isArray(item.production_countries)
+      ? item.production_countries.map(c => String(c?.iso_3166_1 || '').toUpperCase())
+      : [];
+  return origLang === 'ja' || countries.includes('JP');
+}
+
+function normalizeAnimeTitle(value) {
+  return String(value || '')
+    .replace(/\s*[·•]\s*S\d+E\d+.*$/i, '')
+    .replace(/\(\d{4}\)/g, '')
+    .replace(/[^a-z0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+async function resolveMalIdByName(rawTitle, { mediaType = 'tv', year = '', season = 1 } = {}) {
+  const cleaned = String(rawTitle || '')
+    .replace(/\s*[·•]\s*S\d+E\d+.*$/i, '')
+    .replace(/\(\d{4}\)/g, '')
+    .trim();
+  if (!cleaned) return null;
+
+  const yearNum = Number.parseInt(String(year || '').slice(0, 4), 10) || null;
+  const seasonNum = Number.isInteger(Number(season)) ? Number(season) : 1;
+  const cacheKey = `jikan-mal:${cleaned.toLowerCase()}:${mediaType}:${yearNum || ''}:${seasonNum}`;
+  const cached = getCachedValue(cacheKey);
+  if (cached !== null) return cached;
+
+  const queryTerm = mediaType === 'tv' && seasonNum > 1 ? `${cleaned} Season ${seasonNum}` : cleaned;
+  const fetchCandidates = async q => {
+    const url = new URL('https://api.jikan.moe/v4/anime');
+    url.searchParams.set('q', q);
+    url.searchParams.set('limit', '8');
+    url.searchParams.set('sfw', 'true');
+    const response = await fetchWithLogarithmicBackoff(
+      url,
+      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 9000 },
+      'Jikan MAL lookup'
+    );
+    if (!response.ok) throw new Error(`Jikan returned HTTP ${response.status}`);
+    const payload = await response.json();
+    return Array.isArray(payload?.data) ? payload.data : [];
+  };
+
+  let candidates = [];
+  try {
+    candidates = await fetchCandidates(queryTerm);
+    if (!candidates.length && queryTerm !== cleaned) {
+      candidates = await fetchCandidates(cleaned);
+    }
+  } catch (error) {
+    console.warn(`[Jikan MAL] Lookup failed for "${cleaned}": ${error.message}`);
+    return null;
+  }
+
+  if (!candidates.length) {
+    return setCachedValue(cacheKey, null, 15 * 60 * 1000);
+  }
+
+  const targetNorm = normalizeAnimeTitle(queryTerm);
+  const baseNorm = normalizeAnimeTitle(cleaned);
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (const item of candidates) {
+    const malId = Number(item?.mal_id);
+    if (!Number.isInteger(malId) || malId <= 0) continue;
+    const allTitles = [
+      item.title,
+      item.title_english,
+      item.title_japanese,
+      ...(Array.isArray(item.titles) ? item.titles.map(t => t?.title) : [])
+    ].filter(Boolean).map(normalizeAnimeTitle);
+
+    let score = 0;
+    if (allTitles.includes(targetNorm)) score += 120;
+    else if (allTitles.includes(baseNorm)) score += 100;
+    else if (allTitles.some(t => t.startsWith(baseNorm) || baseNorm.startsWith(t))) score += 65;
+    else if (allTitles.some(t => t.includes(baseNorm))) score += 40;
+
+    const itemType = String(item.type || '').toUpperCase();
+    if (mediaType === 'movie') {
+      if (itemType === 'MOVIE') score += 45;
+      else if (itemType === 'TV') score -= 15;
+    } else {
+      if (itemType === 'TV' || itemType === 'ONA') score += 35;
+      else if (itemType === 'MOVIE') score -= 20;
+    }
+
+    const itemYear = Number(item.year || item?.aired?.prop?.from?.year) || null;
+    if (yearNum && itemYear) {
+      const diff = Math.abs(itemYear - yearNum);
+      if (diff === 0) score += 30;
+      else if (diff === 1) score += 15;
+      else if (diff > 4) score -= 10;
+    }
+
+    if (Number(item.members) > 0) {
+      score += Math.min(20, Math.round(Math.log10(Number(item.members) + 1) * 3));
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        malId: String(malId),
+        title: String(item.title_english || item.title || cleaned),
+        type: String(item.type || '')
+      };
+    }
+  }
+
+  return setCachedValue(cacheKey, best, 6 * 60 * 60 * 1000);
+}
+
+function buildAnimeEmbedUrl(provider, malId, episodeNumber, subOrDub = 'sub') {
+  const ep = Math.max(1, Number.parseInt(String(episodeNumber || 1), 10) || 1);
+  const track = String(subOrDub || 'sub').toLowerCase() === 'dub' ? 'dub' : 'sub';
+  const relPath = provider.animePath
+    .replaceAll('{id}', encodeURIComponent(String(malId)))
+    .replaceAll('{episode}', encodeURIComponent(String(ep)))
+    .replaceAll('{subOrDub}', encodeURIComponent(track));
+  const url = new URL(relPath, provider.base);
+  if (url.origin !== provider.base.origin || url.protocol !== 'https:') {
+    throw new Error('Invalid anime embed provider URL.');
+  }
+  return url.toString();
+}
+
+async function resolveTmdbDetailsForAnimeCheck(mediaType, id) {
+  if (!TMDB_API_READ_ACCESS_TOKEN || !/^\d{1,12}$/.test(String(id || ''))) return null;
+  const endpoint = mediaType === 'tv' ? 'tv' : 'movie';
+  const cacheKey = `tmdb-anime-meta:${endpoint}:${id}`;
+  const cached = getCachedValue(cacheKey);
+  if (cached !== null) return cached;
+  try {
+    const response = await fetchWithLogarithmicBackoff(
+      `https://api.themoviedb.org/3/${endpoint}/${encodeURIComponent(id)}?language=en-US`,
+      { headers: { Authorization: `Bearer ${TMDB_API_READ_ACCESS_TOKEN}`, accept: 'application/json' }, timeoutMs: 8000 },
+      `TMDB ${endpoint} anime check`
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    const info = {
+      isAnime: isTmdbAnimeItem(data),
+      title: String(endpoint === 'movie' ? (data.title || data.original_title || '') : (data.name || data.original_name || '')),
+      year: String((endpoint === 'movie' ? data.release_date : data.first_air_date) || '').slice(0, 4)
+    };
+    return setCachedValue(cacheKey, info, 6 * 60 * 60 * 1000);
+  } catch (_) {
+    return null;
+  }
+}
+
+app.get('/api/anime/mal-lookup', async (req, res) => {
+  const title = String(req.query.title || '').trim();
+  const mediaType = req.query.mediaType === 'movie' ? 'movie' : 'tv';
+  const year = String(req.query.year || '').trim();
+  const season = Number(req.query.season || 1);
+  const episode = Number(req.query.episode || 1);
+  const subOrDub = String(req.query.subOrDub || 'sub').toLowerCase() === 'dub' ? 'dub' : 'sub';
+  if (!title) return res.status(400).json({ error: 'Provide an anime title.' });
+  const mal = await resolveMalIdByName(title, { mediaType, year, season });
+  if (!mal) return res.status(404).json({ error: 'Could not find a MyAnimeList match via Jikan.' });
+  const urls = {};
+  for (const provider of ANIME_EMBED_PROVIDERS) {
+    urls[provider.id] = buildAnimeEmbedUrl(provider, mal.malId, episode, subOrDub);
+  }
+  res.json({ ...mal, episode, subOrDub, urls });
 });
 
 async function resolveExternalPlaybackId(mediaType, id, idType = '') {
@@ -1089,8 +1347,7 @@ async function resolveExternalPlaybackId(mediaType, id, idType = '') {
 }
 
 app.post('/api/external-player', async (req, res) => {
-  const config = getEmbedProviderConfig(String(req.body?.serverId || ''));
-  if (!config) return res.status(503).json({ error: 'No valid external player servers are configured. Check EMBED_SERVERS and EMBED_<ID>_* variables.' });
+  const requestedServerId = String(req.body?.serverId || '').trim().toLowerCase();
   const mediaType = req.body?.mediaType === 'tv' ? 'tv' : req.body?.mediaType === 'movie' ? 'movie' : null;
   const id = String(req.body?.id || '').trim();
   const idType = String(req.body?.idType || '').trim();
@@ -1101,6 +1358,55 @@ app.post('/api/external-player', async (req, res) => {
     if (!Number.isInteger(season) || season < 0 || season > 99 || !Number.isInteger(episode) || episode < 1 || episode > 999)
       return res.status(400).json({ error: 'TV playback requires a valid season (0–99) and episode (1–999).' });
   }
+
+  let title = String(req.body?.title || '').trim();
+  let year = String(req.body?.year || '').trim();
+  let isAnime = req.body?.isAnime === true;
+  const subOrDub = String(req.body?.subOrDub || 'sub').toLowerCase() === 'dub' ? 'dub' : 'sub';
+
+  // Auto-detect anime from TMDB metadata if the client did not pass isAnime or title.
+  if ((!isAnime || !title) && /^\d{1,12}$/.test(id)) {
+    const tmdbMeta = await resolveTmdbDetailsForAnimeCheck(mediaType, id);
+    if (tmdbMeta) {
+      if (tmdbMeta.isAnime) isAnime = true;
+      if (!title && tmdbMeta.title) title = tmdbMeta.title;
+      if (!year && tmdbMeta.year) year = tmdbMeta.year;
+    }
+  }
+
+  const wantsAnimeProvider = isAnime && (!requestedServerId || requestedServerId === 'vidlink' || requestedServerId === 'animeembed');
+  if (wantsAnimeProvider || requestedServerId === 'animeembed') {
+    const mal = title
+      ? await resolveMalIdByName(title, { mediaType, year, season: season ?? 1 })
+      : null;
+    if (mal?.malId) {
+      const animeEpisode = mediaType === 'tv' ? (episode ?? 1) : 1;
+      const animeQueries = {};
+      for (const provider of ANIME_EMBED_PROVIDERS) {
+        animeQueries[provider.id] = buildAnimeEmbedUrl(provider, mal.malId, animeEpisode, subOrDub);
+      }
+      const chosenProvider = ANIME_EMBED_PROVIDERS.find(p => p.id === requestedServerId) || ANIME_EMBED_PROVIDERS[0];
+      return res.json({
+        url: animeQueries[chosenProvider.id],
+        providerName: chosenProvider.name,
+        providerId: chosenProvider.id,
+        mediaType,
+        playbackId: mal.malId,
+        isAnime: true,
+        malId: mal.malId,
+        malTitle: mal.title,
+        subOrDub,
+        animeQueries,
+        providers: ANIME_EMBED_PROVIDERS.map(({ id: pid, name }) => ({ id: pid, name }))
+      });
+    }
+    if (requestedServerId === 'animeembed') {
+      return res.status(404).json({ error: `Could not find a MyAnimeList ID for "${title || id}" via Jikan. Try switching to another server.` });
+    }
+  }
+
+  const config = getEmbedProviderConfig(requestedServerId);
+  if (!config) return res.status(503).json({ error: 'No valid external player servers are configured. Check EMBED_SERVERS and EMBED_<ID>_* variables.' });
 
   let playbackId = id;
   if (config.idType === 'imdb') {
@@ -1114,13 +1420,13 @@ app.post('/api/external-player', async (req, res) => {
   }
 
   const template = mediaType === 'movie' ? config.moviePath : config.tvPath;
-  const path = template.replaceAll('{id}', encodeURIComponent(playbackId))
+  const relPath = template.replaceAll('{id}', encodeURIComponent(playbackId))
     .replaceAll('{season}', encodeURIComponent(String(season ?? '')))
     .replaceAll('{episode}', encodeURIComponent(String(episode ?? '')));
   try {
-    const url = new URL(path, config.base);
+    const url = new URL(relPath, config.base);
     if (url.origin !== config.base.origin || url.protocol !== 'https:') return res.status(500).json({ error: 'Configured embed path must remain on the configured HTTPS provider origin.' });
-    res.json({ url: url.toString(), providerName: config.name, providerId: config.id, mediaType, playbackId });
+    res.json({ url: url.toString(), providerName: config.name, providerId: config.id, mediaType, playbackId, isAnime });
   } catch (_) { res.status(500).json({ error: 'The configured provider path is invalid.' }); }
 });
 
@@ -1167,6 +1473,7 @@ app.get('/api/title-search', async (req, res) => {
         posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : null,
         backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : null,
         genreIds: Array.isArray(item.genre_ids) ? item.genre_ids.map(Number).filter(Number.isFinite) : [],
+        isAnime: isTmdbAnimeItem(item),
         popularity: Number(item.popularity || 0)
       }));
     };
@@ -1292,6 +1599,7 @@ app.get('/api/discover', async (req, res) => {
           overview: String(item.overview || ''),
           posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w185${item.poster_path}` : null,
           backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : null,
+          isAnime: isTmdbAnimeItem(item),
           popularity: Number(item.popularity || 0)
         }));
     };
@@ -1337,7 +1645,8 @@ app.get('/api/trending', async (_req, res) => {
         year: String((item.media_type === 'movie' ? item.release_date : item.first_air_date) || '').slice(0, 4),
         overview: String(item.overview || ''),
         posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w185${item.poster_path}` : null,
-        backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : null
+        backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : null,
+        isAnime: isTmdbAnimeItem(item)
       }));
     const payload = setCachedValue(cacheKey, { results }, 15 * 60 * 1000);
     res.set('Cache-Control', 'public, max-age=300');
