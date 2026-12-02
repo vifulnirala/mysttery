@@ -154,13 +154,66 @@ function readStoredEmbedEnv() {
   }
   return storedEmbedEnvCache;
 }
+const BUILTIN_EMBED_PROVIDERS = [
+  {
+    id: '2embed',
+    name: '2Embed',
+    base: new URL('https://www.2embed.cc'),
+    moviePath: '/embed/{id}',
+    tvPath: '/embedtv/{id}&s={season}&e={episode}',
+    idType: 'tmdb',
+    mediaTypes: ['movie', 'tv'],
+    builtin: true
+  },
+  {
+    id: 'vsembed',
+    name: 'Vsembed',
+    base: new URL('https://vsembed.su'),
+    moviePath: '/embed/movie/{id}',
+    tvPath: '/embed/tv/{id}/{season}/{episode}',
+    idType: 'tmdb',
+    mediaTypes: ['movie', 'tv'],
+    builtin: true
+  },
+  {
+    id: 'vidlink',
+    name: 'VidLink',
+    base: new URL('https://vidlink.pro'),
+    moviePath: '/movie/{id}',
+    tvPath: '/tv/{id}/{season}/{episode}',
+    animePath: '/anime/{id}/{episode}/{language}?fallback=true',
+    idType: 'tmdb',
+    animeIdType: 'mal',
+    mediaTypes: ['movie', 'tv', 'anime'],
+    builtin: true
+  },
+  {
+    id: 'animeembed',
+    name: 'AnimeEmbed',
+    base: new URL('https://animeembed.com'),
+    animePath: '/embed/mal/{id}/{episode}?track={language}',
+    animeIdType: 'mal',
+    mediaTypes: ['anime'],
+    builtin: true
+  }
+];
+
+function validateEmbedTemplate(base, template, requiredTokens) {
+  if (!template || !template.startsWith('/') || template.startsWith('//') ||
+      /^[a-z][a-z0-9+.-]*:/i.test(template)) return false;
+  const safePath = template.replace(/\{(?:id|season|episode|language)\}/g, 'placeholder');
+  for (const token of requiredTokens) {
+    if (!template.includes('{' + token + '}')) return false;
+  }
+  return new URL(safePath, base).origin === base.origin;
+}
+
 function readEmbedProviders() {
   const env = readStoredEmbedEnv() || process.env;
   const ids = String(env.EMBED_SERVERS || '').split(',').map(value => value.trim()).filter(Boolean);
-  const providerIds = ids.length ? ids : ['default'];
-  const providers = [];
+  const configured = [];
 
-  for (const id of providerIds) {
+  for (const id of ids) {
     if (!/^[a-z0-9_-]{1,32}$/i.test(id)) continue;
 
     const prefix = 'EMBED_' + id.toUpperCase() + '_';
@@ -169,32 +222,50 @@ function readEmbedProviders() {
     const baseUrl = env[prefix + 'BASE_URL'] || (legacy ? env.EMBED_PROVIDER_BASE_URL : '');
     const moviePath = env[prefix + 'MOVIE_PATH_TEMPLATE'] || (legacy ? env.EMBED_MOVIE_PATH_TEMPLATE : '');
     const tvPath = env[prefix + 'TV_PATH_TEMPLATE'] || (legacy ? env.EMBED_TV_PATH_TEMPLATE : '');
+    const animePath = env[prefix + 'ANIME_PATH_TEMPLATE'] || '';
+    const idType = String(env[prefix + 'ID_TYPE'] || '').trim().toLowerCase();
+    const animeIdType = String(env[prefix + 'ANIME_ID_TYPE'] || idType || 'mal').trim().toLowerCase();
 
-    if (!baseUrl || !moviePath || !tvPath || !moviePath.includes('{id}') ||
-        !['{id}', '{season}', '{episode}'].every(token => tvPath.includes(token))) continue;
+    const hasMovieTv = Boolean(baseUrl && moviePath && tvPath && moviePath.includes('{id}') &&
+      ['{id}', '{season}', '{episode}'].every(token => tvPath.includes(token)));
+    const hasAnime = Boolean(baseUrl && animePath && animePath.includes('{id}') &&
+      ['{id}', '{episode}', '{language}'].every(token => animePath.includes(token)));
+
+    if (!baseUrl || (!hasMovieTv && !hasAnime)) continue;
 
     try {
       const base = new URL(baseUrl);
       if (base.protocol !== 'https:' || base.username || base.password) continue;
 
-      let valid = true;
-      for (const template of [moviePath, tvPath]) {
-        if (!template.startsWith('/') || template.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(template)) {
-          valid = false;
-          break;
-        }
-        const safePath = template.replace(/\{(?:id|season|episode)\}/g, 'placeholder');
-        if (new URL(safePath, base).origin !== base.origin) valid = false;
-      }
+      const validMovieTv = !hasMovieTv || (
+        validateEmbedTemplate(base, moviePath, ['id']) &&
+        validateEmbedTemplate(base, tvPath, ['id', 'season', 'episode'])
+      );
+      const validAnime = !hasAnime || validateEmbedTemplate(base, animePath, ['id', 'episode', 'language']);
 
-      const idType = String(env[prefix + 'ID_TYPE'] || '').trim().toLowerCase();
-      if (valid) providers.push({ id, name, base, moviePath, tvPath, idType });
+      if (validMovieTv && validAnime) {
+        configured.push({
+          id, name, base,
+          moviePath: hasMovieTv ? moviePath : '',
+          tvPath: hasMovieTv ? tvPath : '',
+          animePath: hasAnime ? animePath : '',
+          idType,
+          animeIdType,
+          mediaTypes: [
+            ...(hasMovieTv ? ['movie', 'tv'] : []),
+            ...(hasAnime ? ['anime'] : [])
+          ],
+          builtin: false
+        });
+      }
     } catch (_) {
       // Ignore invalid entries; keep valid servers available.
     }
   }
 
-  return providers;
+  const providersById = new Map(BUILTIN_EMBED_PROVIDERS.map(provider => [provider.id, provider]));
+  for (const provider of configured) providersById.set(provider.id, provider);
+  return [...providersById.values()];
 }
 function getEmbedProviderConfig(providerId) {
   const providers = readEmbedProviders();
@@ -1059,9 +1130,14 @@ app.delete('/api/embed-servers/:id',(req,res)=>{const id=String(req.params.id||'
 
 app.get('/api/embed-config', (_req, res) => {
   const providers = readEmbedProviders();
-  res.json({ enabled: providers.length > 0, providerName: providers[0]?.name || null,
+  res.json({
+    enabled: providers.length > 0,
+    providerName: providers[0]?.name || null,
     defaultProviderId: providers[0]?.id || null,
-    providers: providers.map(({ id, name }) => ({ id, name })) });
+    providers: providers.map(({ id, name, mediaTypes, builtin }) => ({
+      id, name, mediaTypes: mediaTypes || ['movie', 'tv'], builtin: Boolean(builtin)
+    }))
+  });
 });
 
 async function resolveExternalPlaybackId(mediaType, id, idType = '') {
@@ -1091,19 +1167,37 @@ async function resolveExternalPlaybackId(mediaType, id, idType = '') {
 app.post('/api/external-player', async (req, res) => {
   const config = getEmbedProviderConfig(String(req.body?.serverId || ''));
   if (!config) return res.status(503).json({ error: 'No valid external player servers are configured. Check EMBED_SERVERS and EMBED_<ID>_* variables.' });
-  const mediaType = req.body?.mediaType === 'tv' ? 'tv' : req.body?.mediaType === 'movie' ? 'movie' : null;
+  const mediaType = req.body?.mediaType === 'tv' ? 'tv'
+    : req.body?.mediaType === 'movie' ? 'movie'
+    : req.body?.mediaType === 'anime' ? 'anime' : null;
   const id = String(req.body?.id || '').trim();
-  const idType = String(req.body?.idType || '').trim();
-  if (!mediaType || !/^[A-Za-z0-9._:-]{1,80}$/.test(id)) return res.status(400).json({ error: 'Provide a valid IMDb/TMDB-style ID and choose movie or TV.' });
-  let season = null, episode = null;
+  const idType = String(req.body?.idType || '').trim().toLowerCase();
+  if (!mediaType || !/^[A-Za-z0-9._:-]{1,80}$/.test(id)) {
+    return res.status(400).json({ error: 'Provide a valid playback ID and choose movie, TV, or anime.' });
+  }
+  if (!config.mediaTypes?.includes(mediaType)) {
+    return res.status(400).json({ error: config.name + ' does not support ' + mediaType + ' playback.' });
+  }
+
+  let season = null, episode = null, language = null;
   if (mediaType === 'tv') {
     season = Number(req.body?.season); episode = Number(req.body?.episode);
     if (!Number.isInteger(season) || season < 0 || season > 99 || !Number.isInteger(episode) || episode < 1 || episode > 999)
       return res.status(400).json({ error: 'TV playback requires a valid season (0–99) and episode (1–999).' });
   }
+  if (mediaType === 'anime') {
+    episode = Number(req.body?.episode);
+    language = String(req.body?.language || 'sub').toLowerCase();
+    if (!Number.isInteger(episode) || episode < 1 || episode > 999)
+      return res.status(400).json({ error: 'Anime playback requires a valid episode (1–999).' });
+    if (!['sub', 'dub'].includes(language))
+      return res.status(400).json({ error: 'Anime language must be sub or dub.' });
+  }
 
   let playbackId = id;
-  if (config.idType === 'imdb') {
+  if (mediaType === 'anime' && config.animeIdType === 'mal') {
+    playbackId = id;
+  } else if (config.idType === 'imdb') {
     try {
       playbackId = await resolveExternalPlaybackId(mediaType, id, idType);
     } catch (error) {
@@ -1113,15 +1207,69 @@ app.post('/api/external-player', async (req, res) => {
     if (!playbackId) return res.status(404).json({ error: 'No external playback ID is available for this TMDB title.' });
   }
 
-  const template = mediaType === 'movie' ? config.moviePath : config.tvPath;
+  const template = mediaType === 'anime' ? config.animePath
+    : mediaType === 'movie' ? config.moviePath : config.tvPath;
+  if (!template) return res.status(400).json({ error: config.name + ' has no ' + mediaType + ' playback path configured.' });
   const path = template.replaceAll('{id}', encodeURIComponent(playbackId))
     .replaceAll('{season}', encodeURIComponent(String(season ?? '')))
-    .replaceAll('{episode}', encodeURIComponent(String(episode ?? '')));
+    .replaceAll('{episode}', encodeURIComponent(String(episode ?? '')))
+    .replaceAll('{language}', encodeURIComponent(language || ''));
   try {
     const url = new URL(path, config.base);
     if (url.origin !== config.base.origin || url.protocol !== 'https:') return res.status(500).json({ error: 'Configured embed path must remain on the configured HTTPS provider origin.' });
     res.json({ url: url.toString(), providerName: config.name, providerId: config.id, mediaType, playbackId });
   } catch (_) { res.status(500).json({ error: 'The configured provider path is invalid.' }); }
+});
+
+app.get('/api/anime-search', async (req, res) => {
+  const query = String(req.query.q || '').trim();
+  if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters to search anime.' });
+  if (query.length > 120) return res.status(400).json({ error: 'Anime search query is too long.' });
+
+  const cacheKey = 'anime-search:' + query.toLowerCase();
+  const cached = getCachedValue(cacheKey);
+  if (cached) return res.json(cached);
+
+  try {
+    const url = new URL('https://api.jikan.moe/v4/anime');
+    url.searchParams.set('q', query);
+    url.searchParams.set('limit', '12');
+    url.searchParams.set('sfw', 'true');
+    url.searchParams.set('order_by', 'popularity');
+    url.searchParams.set('sort', 'asc');
+
+    const response = await fetchWithLogarithmicBackoff(url, {
+      timeoutMs: 10000,
+      headers: { accept: 'application/json', 'user-agent': 'MysteryVault/1.0' }
+    }, 'Jikan anime search');
+
+    if (!response.ok) throw new Error('Jikan returned HTTP ' + response.status);
+    const payload = await response.json();
+    const providers = readEmbedProviders()
+      .filter(provider => provider.mediaTypes?.includes('anime'))
+      .map(provider => ({ id: provider.id, name: provider.name }));
+
+    const results = (Array.isArray(payload?.data) ? payload.data : [])
+      .filter(item => Number.isInteger(Number(item?.mal_id)) && String(item?.title || '').trim())
+      .map(item => ({
+        id: String(item.mal_id),
+        malId: Number(item.mal_id),
+        title: item.title,
+        year: item?.aired?.from ? String(item.aired.from).slice(0, 4) : '',
+        episodes: Number(item.episodes || 0) || null,
+        posterUrl: item?.images?.jpg?.large_image_url || item?.images?.jpg?.image_url || item?.images?.webp?.large_image_url || null,
+        genres: Array.isArray(item.genres) ? item.genres.map(g => g.name).filter(Boolean) : [],
+        provider: 'Anime',
+        mediaType: 'anime',
+        servers: providers
+      }));
+
+    const result = { results, providers };
+    return res.json(setCachedValue(cacheKey, result, 10 * 60 * 1000));
+  } catch (error) {
+    console.error('[Anime Search] ' + error.message);
+    return res.status(502).json({ error: 'Anime search is temporarily unavailable. Jikan/MAL may be rate-limited or unavailable.' });
+  }
 });
 
 app.get('/api/title-search', async (req, res) => {
