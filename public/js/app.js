@@ -185,9 +185,10 @@
       }
     }
 
+    let activeSearchRunId = 0;
+
     async function searchTorrents() {
       const query = searchInput.value.trim();
-      // Always search all sources; source, genre, time range, and quality choices are post-search filters.
       const wantsTorrents = true;
       const wantsTmdb = true;
       const wantsAnime = true;
@@ -199,6 +200,7 @@
         return;
       }
 
+      const runId = ++activeSearchRunId;
       searchController?.abort();
       tmdbController?.abort();
       animeController?.abort();
@@ -218,37 +220,54 @@
       unifiedResults = [];
       setStatus(`Searching torrent sources, APIBay, TMDB, and Anime (MAL) for “${query}”…`);
 
+      const refreshMergedResults = () => {
+        if (runId !== activeSearchRunId) return;
+        unifiedResults = [
+          ...searchResults.map((item, index) => ({ type: 'search', index })),
+          ...tmdbResults.map((item, index) => ({ type: 'tmdb', index })),
+          ...animeResults.map((item, index) => ({ type: 'anime', index }))
+        ];
+        if (unifiedResults.length) {
+          populateQualityFilter();
+          applyResultFilters();
+        }
+      };
+
       const tasks = [];
       if (wantsTorrents) {
         tasks.push((async () => {
           const response = await fetch(`/api/torrent-search?q=${encodeURIComponent(query)}&limit=50`, { signal: searchController.signal });
-          if (!response.ok) throw new Error(`Torrent search failed (HTTP ${response.status})`);
-          const data = await response.json();
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || `Torrent search failed (HTTP ${response.status})`);
+          if (runId !== activeSearchRunId) return;
           searchResults = Array.isArray(data.results) ? data.results : [];
+          refreshMergedResults();
         })());
       }
       if (wantsTmdb) {
         tasks.push((async () => {
           const response = await fetch(`/api/title-search?q=${encodeURIComponent(query)}`, { signal: tmdbController.signal });
-          const data = await response.json();
+          const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(data.error || 'TMDB search failed.');
+          if (runId !== activeSearchRunId) return;
           tmdbResults = Array.isArray(data.results) ? data.results : [];
+          refreshMergedResults();
         })());
       }
       if (wantsAnime) {
         tasks.push((async () => {
           const response = await fetch(`/api/anime-search?q=${encodeURIComponent(query)}`, { signal: animeController.signal });
-          const data = await response.json();
+          const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(data.error || 'Anime search failed.');
+          if (runId !== activeSearchRunId) return;
           animeResults = Array.isArray(data.results) ? data.results : [];
+          refreshMergedResults();
         })());
       }
 
       const outcomes = await Promise.allSettled(tasks);
+      if (runId !== activeSearchRunId) return;
       searchFormEl?.classList.remove('is-searching');
-      if ((searchController?.signal.aborted || !wantsTorrents) &&
-          (tmdbController?.signal.aborted || !wantsTmdb) &&
-          (animeController?.signal.aborted || !wantsAnime)) return;
 
       const errors = outcomes
         .filter(result => result.status === 'rejected' && result.reason?.name !== 'AbortError')
@@ -270,9 +289,9 @@
         wantsAnime ? `${animeResults.length} anime` : null
       ].filter(Boolean).join(', ');
       setStatus(errors.length
-        ? `Search partially completed: ${errors.join(' · ')}`
-        : `Search complete for “${query}”: ${summary}. Upcoming movies are excluded from TMDB results.`,
-        errors.length ? 'error' : 'success');
+        ? `Search completed with notices (${summary}): ${errors.join(' · ')}`
+        : `Search complete for “${query}”: ${summary}.`,
+        errors.length && !unifiedResults.length ? 'error' : 'success');
     }
 
     function qualityKey(item) {

@@ -100,9 +100,11 @@ const TMDB_API_READ_ACCESS_TOKEN = process.env.TMDB_API_READ_ACCESS_TOKEN || '';
 // Retry transient upstream failures using a bounded logarithmic backoff.
 // Delays grow as baseDelayMs * ln(attempt + 1), capped to avoid long stalls.
 async function fetchWithLogarithmicBackoff(url, options = {}, label = 'upstream API') {
-  const maxRetries = Math.max(0, Math.min(4, Number(process.env.UPSTREAM_MAX_RETRIES) || 3));
-  const baseDelayMs = Math.max(100, Number(process.env.UPSTREAM_RETRY_BASE_MS) || 800);
-  const { timeoutMs = 0, signal: callerSignal, ...fetchOptions } = options;
+  const { timeoutMs = 0, signal: callerSignal, maxRetries: optMaxRetries, ...fetchOptions } = options;
+  const maxRetries = Number.isInteger(optMaxRetries)
+    ? Math.max(0, Math.min(4, optMaxRetries))
+    : Math.max(0, Math.min(4, Number(process.env.UPSTREAM_MAX_RETRIES) || 2));
+  const baseDelayMs = Math.max(100, Number(process.env.UPSTREAM_RETRY_BASE_MS) || 600);
   const retryableStatuses = [408, 425, 429, 500, 502, 503, 504];
   let lastError;
 
@@ -477,7 +479,8 @@ async function searchYts(query, requestedLimit = 50) {
     url.searchParams.set('order_by', 'desc');
 
     const response = await fetchWithLogarithmicBackoff(url, {
-      timeoutMs: Number(process.env.YTS_TIMEOUT_MS) || 15000
+      timeoutMs: Number(process.env.YTS_TIMEOUT_MS) || 7000,
+      maxRetries: 1
     }, 'YTS');
 
     if (!response.ok) {
@@ -576,7 +579,8 @@ async function searchApiBay(query, requestedLimit = 50) {
     url.searchParams.set('cat', '200');
     const torrents = await Promise.race([
       fetchWithLogarithmicBackoff(url, {
-        timeoutMs: Number(process.env.APIBAY_TIMEOUT_MS) || 10000,
+        timeoutMs: Number(process.env.APIBAY_TIMEOUT_MS) || 7000,
+        maxRetries: 1,
         headers: { 'User-Agent': 'Mystery-Vault/1.0' }
       }, 'APIBay').then(async response => {
         if (!response.ok) throw new Error(`APIBay returned HTTP ${response.status}`);
@@ -1324,7 +1328,7 @@ app.get('/api/anime-search', async (req, res) => {
     url.searchParams.set('sfw', 'true');
     const response = await fetchWithLogarithmicBackoff(
       url,
-      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 9000 },
+      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 5500, maxRetries: 0 },
       'Jikan anime search'
     );
     if (!response.ok) throw new Error(`Jikan returned HTTP ${response.status}`);
@@ -1541,7 +1545,12 @@ app.get('/api/title-search', async (req, res) => {
       }));
     };
 
-    const [movies, shows] = await Promise.all([searchOne('movie'), searchOne('tv')]);
+    const [movieOutcome, showOutcome] = await Promise.allSettled([searchOne('movie'), searchOne('tv')]);
+    const movies = movieOutcome.status === 'fulfilled' ? movieOutcome.value : [];
+    const shows = showOutcome.status === 'fulfilled' ? showOutcome.value : [];
+    if (!movies.length && !shows.length && movieOutcome.status === 'rejected' && showOutcome.status === 'rejected') {
+      throw movieOutcome.reason || showOutcome.reason;
+    }
     const results = [...movies, ...shows]
       .sort((a, b) => b.popularity - a.popularity)
       .slice(0, 16)
