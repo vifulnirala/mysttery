@@ -1305,6 +1305,66 @@ async function resolveTmdbDetailsForAnimeCheck(mediaType, id) {
   }
 }
 
+app.get('/api/anime-search', async (req, res) => {
+  const query = String(req.query.q || '').trim();
+  if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters to search.' });
+  if (query.length > 120) return res.status(400).json({ error: 'Search query is too long.' });
+
+  const cacheKey = `jikan-search:${query.toLowerCase()}`;
+  const cached = getCachedValue(cacheKey);
+  if (cached) {
+    res.set('Cache-Control', 'public, max-age=180');
+    return res.json(cached);
+  }
+
+  try {
+    const url = new URL('https://api.jikan.moe/v4/anime');
+    url.searchParams.set('q', query);
+    url.searchParams.set('limit', '16');
+    url.searchParams.set('sfw', 'true');
+    const response = await fetchWithLogarithmicBackoff(
+      url,
+      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 9000 },
+      'Jikan anime search'
+    );
+    if (!response.ok) throw new Error(`Jikan returned HTTP ${response.status}`);
+    const data = await response.json();
+    const raw = Array.isArray(data?.data) ? data.data : [];
+    const results = raw
+      .filter(item => Number.isInteger(Number(item?.mal_id)) && Number(item.mal_id) > 0)
+      .map(item => {
+        const typeStr = String(item.type || '').toUpperCase();
+        const mediaType = typeStr === 'MOVIE' ? 'movie' : 'tv';
+        const yearVal = item.year || item?.aired?.prop?.from?.year || '';
+        const poster = item?.images?.webp?.image_url || item?.images?.jpg?.image_url || null;
+        const genres = [
+          ...(Array.isArray(item.genres) ? item.genres.map(g => g?.name) : []),
+          ...(Array.isArray(item.themes) ? item.themes.map(g => g?.name) : [])
+        ].filter(Boolean);
+        return {
+          malId: String(item.mal_id),
+          mediaType,
+          animeType: item.type || (mediaType === 'movie' ? 'Movie' : 'TV'),
+          title: String(item.title_english || item.title || 'Untitled'),
+          year: yearVal ? String(yearVal) : '',
+          episodes: Number.isInteger(Number(item.episodes)) && Number(item.episodes) > 0 ? Number(item.episodes) : null,
+          score: Number.isFinite(Number(item.score)) ? Number(item.score) : null,
+          overview: String(item.synopsis || ''),
+          posterUrl: poster,
+          genres,
+          provider: 'Anime',
+          isAnime: true
+        };
+      });
+    const payload = setCachedValue(cacheKey, { results }, 5 * 60 * 1000);
+    res.set('Cache-Control', 'public, max-age=180');
+    res.json(payload);
+  } catch (error) {
+    console.warn('Jikan anime search error:', error.message);
+    res.status(502).json({ error: 'Could not search anime on Jikan right now.' });
+  }
+});
+
 app.get('/api/anime/mal-lookup', async (req, res) => {
   const title = String(req.query.title || '').trim();
   const mediaType = req.query.mediaType === 'movie' ? 'movie' : 'tv';
@@ -1362,10 +1422,13 @@ app.post('/api/external-player', async (req, res) => {
   let title = String(req.body?.title || '').trim();
   let year = String(req.body?.year || '').trim();
   let isAnime = req.body?.isAnime === true;
+  const directMalId = String(req.body?.malId || (idType.toLowerCase() === 'mal' ? id : '')).trim();
+  const hasDirectMalId = /^\d{1,12}$/.test(directMalId);
+  if (hasDirectMalId) isAnime = true;
   const subOrDub = String(req.body?.subOrDub || 'sub').toLowerCase() === 'dub' ? 'dub' : 'sub';
 
   // Auto-detect anime from TMDB metadata if the client did not pass isAnime or title.
-  if ((!isAnime || !title) && /^\d{1,12}$/.test(id)) {
+  if (!hasDirectMalId && (!isAnime || !title) && /^\d{1,12}$/.test(id)) {
     const tmdbMeta = await resolveTmdbDetailsForAnimeCheck(mediaType, id);
     if (tmdbMeta) {
       if (tmdbMeta.isAnime) isAnime = true;
@@ -1376,9 +1439,9 @@ app.post('/api/external-player', async (req, res) => {
 
   const wantsAnimeProvider = isAnime && (!requestedServerId || requestedServerId === 'vidlink' || requestedServerId === 'animeembed');
   if (wantsAnimeProvider || requestedServerId === 'animeembed') {
-    const mal = title
-      ? await resolveMalIdByName(title, { mediaType, year, season: season ?? 1 })
-      : null;
+    const mal = hasDirectMalId
+      ? { malId: directMalId, title: title || `MAL #${directMalId}` }
+      : (title ? await resolveMalIdByName(title, { mediaType, year, season: season ?? 1 }) : null);
     if (mal?.malId) {
       const animeEpisode = mediaType === 'tv' ? (episode ?? 1) : 1;
       const animeQueries = {};

@@ -48,12 +48,14 @@
     const qualityFilterWrap = document.getElementById('quality-filter-wrap');
     let searchResults = [];
     let tmdbResults = [];
+    let animeResults = [];
     let unifiedResults = [];
     let filteredResults = [];
     let visibleCount = 0;
     let currentSource = null;
     let searchController = null;
     let tmdbController = null;
+    let animeController = null;
     let selectionController = null;
     const POSTER_FALLBACK = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600"><rect width="400" height="600" fill="#2b2b2b"/><text x="200" y="285" fill="#60cdff" font-size="54" text-anchor="middle">✦</text><text x="200" y="340" fill="#a8a8a8" font-family="Segoe UI, sans-serif" font-size="20" text-anchor="middle">No poster available</text></svg>');
 
@@ -102,10 +104,21 @@
     }
     function makeWatchlistItem(item, type) {
       const isTmdb = type === 'tmdb';
-      return { id: isTmdb ? `tmdb:${item.mediaType}:${item.tmdbId}` : `${type}:${item.id || item.source || item.magnet}`, title: item.title || 'Untitled', year: item.year || '',
-        poster: posterUrl(isTmdb ? item.posterUrl : item.poster), type, mediaType: item.mediaType || null, tmdbId: item.tmdbId || null,
-        source: item.source || item.magnet || null, provider: item.provider || (isTmdb ? 'TMDB' : type === 'catalog' ? 'Curated' : 'Torrent'),
-        quality: item.quality || null, torrentType: item.torrentType || null };
+      const isAnimeCard = type === 'anime';
+      return {
+        id: isTmdb ? `tmdb:${item.mediaType}:${item.tmdbId}` : isAnimeCard ? `anime:mal:${item.malId}` : `${type}:${item.id || item.source || item.magnet}`,
+        title: item.title || 'Untitled',
+        year: item.year || '',
+        poster: posterUrl((isTmdb || isAnimeCard) ? item.posterUrl : item.poster),
+        type,
+        mediaType: item.mediaType || null,
+        tmdbId: item.tmdbId || null,
+        malId: item.malId || null,
+        source: item.source || item.magnet || null,
+        provider: item.provider || (isTmdb ? 'TMDB' : isAnimeCard ? 'Anime' : type === 'catalog' ? 'Curated' : 'Torrent'),
+        quality: item.quality || null,
+        torrentType: item.torrentType || null
+      };
     }
     function isWatchlisted(id) {
       if (!watchlistIdSet) getWatchlist();
@@ -121,22 +134,27 @@
     }
     function cardMarkup(item, index, type) {
       const title = escapeHtml(item.title);
-      const poster = escapeHtml(posterUrl(type === 'tmdb' ? item.posterUrl : item.poster));
       const isTmdb = type === 'tmdb';
-      const provider = type === 'catalog' ? 'Curated' : isTmdb ? 'TMDB' : (item.provider || 'Torrent');
+      const isAnimeCard = type === 'anime';
+      const rawPoster = (isTmdb || isAnimeCard) ? item.posterUrl : item.poster;
+      const poster = escapeHtml(posterUrl(rawPoster));
+      const provider = type === 'catalog' ? 'Curated' : isTmdb ? 'TMDB' : isAnimeCard ? 'Anime · MAL' : (item.provider || 'Torrent');
       const metaLeft = type === 'catalog'
         ? escapeHtml(item.year || '')
         : isTmdb
           ? `${escapeHtml(item.year || 'Year unknown')} · ${item.mediaType === 'movie' ? 'Movie' : 'TV show'}`
-          : `Seeds: ${Number(item.seeders || 0).toLocaleString()}`;
+          : isAnimeCard
+            ? `${escapeHtml(item.year || item.animeType || 'Anime')}${item.episodes ? ` · ${item.episodes} eps` : ''}`
+            : `Seeds: ${Number(item.seeders || 0).toLocaleString()}`;
       const metaRight = type === 'catalog'
         ? 'Quick pick'
         : isTmdb
           ? (item.mediaType === 'movie' ? 'Play movie' : 'View seasons')
-          : (item.quality ? escapeHtml(item.quality) : `${Number(item.score || 0)} score`);
+          : isAnimeCard
+            ? (item.mediaType === 'movie' ? 'Play anime' : 'Episodes')
+            : (item.quality ? escapeHtml(item.quality) : `${Number(item.score || 0)} score`);
       const watchlistItem = makeWatchlistItem(item, type);
       const watchlisted = isWatchlisted(watchlistItem.id);
-      const rawPoster = type === 'tmdb' ? item.posterUrl : item.poster;
       const needsTmdb = !window.MysteryVaultImages?.hasRealImage(rawPoster) && Boolean(item.tmdbId || item.imdb);
       const tmdbAttrs = [
         item.tmdbId ? `data-tmdb-id="${escapeHtml(item.tmdbId)}"` : '',
@@ -169,9 +187,10 @@
 
     async function searchTorrents() {
       const query = searchInput.value.trim();
-      // Always search both sources; source and quality choices are post-search filters. 
+      // Always search all sources; source, genre, time range, and quality choices are post-search filters.
       const wantsTorrents = true;
       const wantsTmdb = true;
+      const wantsAnime = true;
 
       if (!query) {
         searchSection.classList.add('hidden');
@@ -182,8 +201,10 @@
 
       searchController?.abort();
       tmdbController?.abort();
+      animeController?.abort();
       searchController = wantsTorrents ? new AbortController() : null;
       tmdbController = wantsTmdb ? new AbortController() : null;
+      animeController = wantsAnime ? new AbortController() : null;
       const searchFormEl = document.getElementById('search-form');
       searchFormEl?.classList.add('is-searching');
       searchSection.classList.remove('hidden');
@@ -193,8 +214,9 @@
       ).join('');
       searchResults = [];
       tmdbResults = [];
+      animeResults = [];
       unifiedResults = [];
-      setStatus(`Searching torrent sources, APIBay and TMDB for “${query}”…`);
+      setStatus(`Searching torrent sources, APIBay, TMDB, and Anime (MAL) for “${query}”…`);
 
       const tasks = [];
       if (wantsTorrents) {
@@ -213,18 +235,28 @@
           tmdbResults = Array.isArray(data.results) ? data.results : [];
         })());
       }
+      if (wantsAnime) {
+        tasks.push((async () => {
+          const response = await fetch(`/api/anime-search?q=${encodeURIComponent(query)}`, { signal: animeController.signal });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Anime search failed.');
+          animeResults = Array.isArray(data.results) ? data.results : [];
+        })());
+      }
 
       const outcomes = await Promise.allSettled(tasks);
       searchFormEl?.classList.remove('is-searching');
       if ((searchController?.signal.aborted || !wantsTorrents) &&
-          (tmdbController?.signal.aborted || !wantsTmdb)) return;
+          (tmdbController?.signal.aborted || !wantsTmdb) &&
+          (animeController?.signal.aborted || !wantsAnime)) return;
 
       const errors = outcomes
         .filter(result => result.status === 'rejected' && result.reason?.name !== 'AbortError')
         .map(result => result.reason?.message || 'A search source failed.');
       unifiedResults = [
         ...searchResults.map((item, index) => ({ type: 'search', index })),
-        ...tmdbResults.map((item, index) => ({ type: 'tmdb', index }))
+        ...tmdbResults.map((item, index) => ({ type: 'tmdb', index })),
+        ...animeResults.map((item, index) => ({ type: 'anime', index }))
       ];
       populateQualityFilter();
       applyResultFilters();
@@ -234,8 +266,9 @@
       }
       const summary = [
         wantsTorrents ? `${searchResults.length} torrent${searchResults.length === 1 ? '' : 's'}` : null,
-        wantsTmdb ? `${tmdbResults.length} TMDB title${tmdbResults.length === 1 ? '' : 's'}` : null
-      ].filter(Boolean).join(' and ');
+        wantsTmdb ? `${tmdbResults.length} TMDB title${tmdbResults.length === 1 ? '' : 's'}` : null,
+        wantsAnime ? `${animeResults.length} anime` : null
+      ].filter(Boolean).join(', ');
       setStatus(errors.length
         ? `Search partially completed: ${errors.join(' · ')}`
         : `Search complete for “${query}”: ${summary}. Upcoming movies are excluded from TMDB results.`,
@@ -302,18 +335,25 @@
       return true;
     }
 
+    function resolveEntryItem(entry) {
+      if (entry.type === 'tmdb') return tmdbResults[entry.index];
+      if (entry.type === 'anime') return animeResults[entry.index];
+      return searchResults[entry.index];
+    }
+
     function applyResultFilters() {
       const source = resultSourceFilter.value;
       const quality = qualityFilter.value;
       const genre = genreFilter ? genreFilter.value : 'all';
       const timeRange = timeRangeFilter ? timeRangeFilter.value : 'all';
       filteredResults = unifiedResults.filter(entry => {
-        const item = entry.type === 'tmdb' ? tmdbResults[entry.index] : searchResults[entry.index];
+        const item = resolveEntryItem(entry);
         if (!item) return false;
         if (source !== 'all') {
           if (source === 'yts' && item.provider !== 'YTS') return false;
           if (source === 'archive' && item.provider !== 'Internet Archive') return false;
           if (source === 'tmdb' && entry.type !== 'tmdb') return false;
+          if (source === 'anime' && entry.type !== 'anime' && !(entry.type === 'tmdb' && item.isAnime)) return false;
           if (source === 'apibay' && (entry.type !== 'search' || item.provider !== 'APIBay')) return false;
         }
         if (entry.type === 'search' && quality !== 'all' && qualityKey(item) !== quality) return false;
@@ -322,7 +362,7 @@
         return true;
       });
       renderMoreResults(true);
-      qualityFilterWrap.classList.toggle('filter-disabled', source === 'tmdb' || !searchResults.length);
+      qualityFilterWrap.classList.toggle('filter-disabled', source === 'tmdb' || source === 'anime' || !searchResults.length);
     }
 
     function populateQualityFilter() {
@@ -344,7 +384,7 @@
       const nextCount = Math.min(filteredResults.length, visibleCount + batchSize);
       const slice = filteredResults.slice(visibleCount, nextCount);
       const markup = slice.map(entry => {
-        const item = entry.type === 'tmdb' ? tmdbResults[entry.index] : searchResults[entry.index];
+        const item = resolveEntryItem(entry);
         return item ? cardMarkup(item, entry.index, entry.type) : '';
       }).join('');
       torrentGrid.insertAdjacentHTML('beforeend', markup);
@@ -749,6 +789,54 @@
       }
     }
 
+    function openAnimeEpisodePicker(item) {
+      episodePickerContent.replaceChildren();
+      const details = document.createElement('div');
+      details.className = 'tmdb-series-details episode-picker-details';
+      const total = Number(item.episodes) > 0 ? Math.min(Number(item.episodes), 500) : 24;
+      const list = document.createElement('div');
+      list.className = 'episode-list';
+      const frag = document.createDocumentFragment();
+      for (let ep = 1; ep <= total; ep += 1) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'episode-choice';
+        const number = document.createElement('span');
+        number.className = 'episode-number';
+        number.textContent = `E${String(ep).padStart(2, '0')}`;
+        const copy = document.createElement('span');
+        copy.className = 'episode-copy';
+        const name = document.createElement('strong');
+        name.className = 'episode-name';
+        name.textContent = `Episode ${ep}`;
+        const overview = document.createElement('span');
+        overview.className = 'episode-overview';
+        overview.textContent = `Play via VidLink / AnimeEmbed (MAL #${item.malId})`;
+        copy.append(name, overview);
+        const play = document.createElement('span');
+        play.className = 'episode-play';
+        play.setAttribute('aria-hidden', 'true');
+        play.textContent = '▶';
+        button.append(number, copy, play);
+        button.addEventListener('click', async clickEvent => {
+          clickEvent.stopPropagation();
+          hideModal(episodePickerModal);
+          await playExternalPlayer(
+            { mediaType: 'tv', id: item.malId, malId: item.malId, idType: 'mal', isAnime: true, season: 1, episode: ep, title: item.title, year: item.year },
+            `${item.title} · Episode ${ep}`,
+            '',
+            item
+          );
+        });
+        frag.append(button);
+      }
+      list.append(frag);
+      details.append(list);
+      episodePickerContent.append(details);
+      document.getElementById('episode-picker-title').textContent = item.title || 'Choose an episode';
+      showModal(episodePickerModal);
+    }
+
     async function expandTmdbShow(card, item) {
       episodePickerContent.replaceChildren();
       const details = document.createElement('div');
@@ -801,7 +889,7 @@
       if (!card) return;
       const index = Number(card.dataset.index);
       const type = card.dataset.cardType;
-      const items = type === 'catalog' ? catalogGrid._items : type === 'tmdb' ? tmdbResults : searchResults;
+      const items = type === 'catalog' ? catalogGrid._items : type === 'tmdb' ? tmdbResults : type === 'anime' ? animeResults : searchResults;
       const item = items?.[index];
       if (!item) return;
       const saved = toggleWatchlist(makeWatchlistItem(item, type));
@@ -820,6 +908,21 @@
       if (!card) return;
       const index = Number(card.dataset.index);
       const type = card.dataset.cardType;
+      if (type === 'anime') {
+        const item = animeResults[index];
+        if (!item) return;
+        if (item.mediaType === 'movie' || item.episodes === 1) {
+          void playExternalPlayer(
+            { mediaType: 'movie', id: item.malId, malId: item.malId, idType: 'mal', isAnime: true, title: item.title, year: item.year },
+            item.title,
+            '',
+            item
+          );
+        } else {
+          openAnimeEpisodePicker(item);
+        }
+        return;
+      }
       if (type === 'tmdb') {
         const item = tmdbResults[index];
         if (!item) return;
