@@ -704,14 +704,19 @@
       if (!activeExternalPayload || activeExternalPayload.mediaType !== 'tv') return;
       const season = Number(playerSeasonInput.value);
       const episode = Number(playerEpisodeInput.value);
-      if (!Number.isInteger(season) || season < 0 || season > 99 ||
-          !Number.isInteger(episode) || episode < 1 || episode > 999) {
-        playerEpisodeStatus.textContent = 'Enter a season from 0–99 and episode from 1–999.';
+      if (!Number.isInteger(season) || season < 0 || season > 999 ||
+          !Number.isInteger(episode) || episode < 1 || episode > 9999) {
+        playerEpisodeStatus.textContent = 'Enter a season from 0–999 and episode from 1–9999.';
         return;
       }
       playerEpisodeStatus.textContent = 'Loading selected episode…';
-      await playExternalPlayer({ ...activeExternalPayload, season, episode }, activeExternalTitle, activeExternalServerId || '');
-      playerEpisodeStatus.textContent = `Selected Season ${season}, Episode ${episode}.`;
+      const targetServer = activeExternalPayload.isAnime
+        ? (externalServerSelect.value || activeAnimeServerId || 'vidlink')
+        : (externalServerSelect.value || activeExternalServerId || '');
+      await playExternalPlayer({ ...activeExternalPayload, season, episode }, activeExternalTitle, targetServer);
+      playerEpisodeStatus.textContent = activeExternalPayload.isAnime
+        ? `Selected Episode ${episode}.`
+        : `Selected Season ${season}, Episode ${episode}.`;
     });
 
 
@@ -812,7 +817,42 @@
       episodePickerContent.replaceChildren();
       const details = document.createElement('div');
       details.className = 'tmdb-series-details episode-picker-details';
-      const total = Number(item.episodes) > 0 ? Math.min(Number(item.episodes), 500) : 24;
+
+      // Direct episode jump form (especially useful for long-running/ongoing anime like One Piece)
+      const jumpForm = document.createElement('form');
+      jumpForm.className = 'settings-row-form';
+      const jumpLabel = document.createElement('label');
+      jumpLabel.className = 'season-label';
+      jumpLabel.style.flex = '1 1 180px';
+      jumpLabel.textContent = item.episodes ? `Jump to episode (1–${item.episodes})` : 'Jump to any episode (ongoing series)';
+      const jumpInput = document.createElement('input');
+      jumpInput.type = 'number';
+      jumpInput.className = 'select-control';
+      jumpInput.min = '1';
+      jumpInput.max = '9999';
+      jumpInput.value = '1';
+      jumpInput.inputMode = 'numeric';
+      jumpLabel.append(jumpInput);
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'submit';
+      jumpBtn.className = 'btn btn-primary';
+      jumpBtn.textContent = 'Play episode';
+      jumpForm.append(jumpLabel, jumpBtn);
+      jumpForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const ep = Number(jumpInput.value);
+        if (!Number.isInteger(ep) || ep < 1 || ep > 9999) return;
+        hideModal(episodePickerModal);
+        await playExternalPlayer(
+          { mediaType: 'tv', id: item.malId, malId: item.malId, idType: 'mal', isAnime: true, season: 1, episode: ep, title: item.title, year: item.year },
+          `${item.title} · Episode ${ep}`,
+          activeAnimeServerId || 'vidlink',
+          item
+        );
+      });
+      details.append(jumpForm);
+
+      const total = Number(item.episodes) > 0 ? Math.min(Number(item.episodes), 200) : 24;
       const list = document.createElement('div');
       list.className = 'episode-list';
       const frag = document.createDocumentFragment();

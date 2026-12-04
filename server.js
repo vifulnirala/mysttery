@@ -1184,15 +1184,15 @@ async function resolveMalIdByName(rawTitle, { mediaType = 'tv', year = '', seaso
   const cached = getCachedValue(cacheKey);
   if (cached !== null) return cached;
 
-  const queryTerm = mediaType === 'tv' && seasonNum > 1 ? `${cleaned} Season ${seasonNum}` : cleaned;
+  const queryTerm = mediaType === 'tv' && seasonNum > 1 && seasonNum <= 6 ? `${cleaned} Season ${seasonNum}` : cleaned;
   const fetchCandidates = async q => {
     const url = new URL('https://api.jikan.moe/v4/anime');
     url.searchParams.set('q', q);
-    url.searchParams.set('limit', '8');
+    url.searchParams.set('limit', '10');
     url.searchParams.set('sfw', 'true');
     const response = await fetchWithLogarithmicBackoff(
       url,
-      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 9000 },
+      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 6500, maxRetries: 1 },
       'Jikan MAL lookup'
     );
     if (!response.ok) throw new Error(`Jikan returned HTTP ${response.status}`);
@@ -1202,9 +1202,10 @@ async function resolveMalIdByName(rawTitle, { mediaType = 'tv', year = '', seaso
 
   let candidates = [];
   try {
-    candidates = await fetchCandidates(queryTerm);
-    if (!candidates.length && queryTerm !== cleaned) {
-      candidates = await fetchCandidates(cleaned);
+    candidates = await fetchCandidates(cleaned);
+    if (queryTerm !== cleaned) {
+      const seasonCandidates = await fetchCandidates(queryTerm).catch(() => []);
+      if (seasonCandidates.length) candidates = [...seasonCandidates, ...candidates];
     }
   } catch (error) {
     console.warn(`[Jikan MAL] Lookup failed for "${cleaned}": ${error.message}`);
@@ -1418,9 +1419,10 @@ app.post('/api/external-player', async (req, res) => {
   if (!mediaType || !/^[A-Za-z0-9._:-]{1,80}$/.test(id)) return res.status(400).json({ error: 'Provide a valid IMDb/TMDB-style ID and choose movie or TV.' });
   let season = null, episode = null;
   if (mediaType === 'tv') {
-    season = Number(req.body?.season); episode = Number(req.body?.episode);
-    if (!Number.isInteger(season) || season < 0 || season > 99 || !Number.isInteger(episode) || episode < 1 || episode > 999)
-      return res.status(400).json({ error: 'TV playback requires a valid season (0–99) and episode (1–999).' });
+    season = req.body?.season === undefined || req.body?.season === null || req.body?.season === '' ? 1 : Number(req.body.season);
+    episode = req.body?.episode === undefined || req.body?.episode === null || req.body?.episode === '' ? 1 : Number(req.body.episode);
+    if (!Number.isInteger(season) || season < 0 || season > 999 || !Number.isInteger(episode) || episode < 1 || episode > 9999)
+      return res.status(400).json({ error: 'TV playback requires a valid season (0–999) and episode (1–9999).' });
   }
 
   let title = String(req.body?.title || '').trim();
@@ -1441,35 +1443,32 @@ app.post('/api/external-player', async (req, res) => {
     }
   }
 
-  const wantsAnimeProvider = isAnime && (!requestedServerId || requestedServerId === 'vidlink' || requestedServerId === 'animeembed');
-  if (wantsAnimeProvider || requestedServerId === 'animeembed') {
+  if (isAnime || requestedServerId === 'animeembed') {
     const mal = hasDirectMalId
       ? { malId: directMalId, title: title || `MAL #${directMalId}` }
       : (title ? await resolveMalIdByName(title, { mediaType, year, season: season ?? 1 }) : null);
-    if (mal?.malId) {
-      const animeEpisode = mediaType === 'tv' ? (episode ?? 1) : 1;
-      const animeQueries = {};
-      for (const provider of ANIME_EMBED_PROVIDERS) {
-        animeQueries[provider.id] = buildAnimeEmbedUrl(provider, mal.malId, animeEpisode, subOrDub);
-      }
-      const chosenProvider = ANIME_EMBED_PROVIDERS.find(p => p.id === requestedServerId) || ANIME_EMBED_PROVIDERS[0];
-      return res.json({
-        url: animeQueries[chosenProvider.id],
-        providerName: chosenProvider.name,
-        providerId: chosenProvider.id,
-        mediaType,
-        playbackId: mal.malId,
-        isAnime: true,
-        malId: mal.malId,
-        malTitle: mal.title,
-        subOrDub,
-        animeQueries,
-        providers: ANIME_EMBED_PROVIDERS.map(({ id: pid, name }) => ({ id: pid, name }))
-      });
+    if (!mal?.malId) {
+      return res.status(404).json({ error: `Could not find a MyAnimeList ID for "${title || id}" via Jikan.` });
     }
-    if (requestedServerId === 'animeembed') {
-      return res.status(404).json({ error: `Could not find a MyAnimeList ID for "${title || id}" via Jikan. Try switching to another server.` });
+    const animeEpisode = mediaType === 'tv' ? (episode ?? 1) : 1;
+    const animeQueries = {};
+    for (const provider of ANIME_EMBED_PROVIDERS) {
+      animeQueries[provider.id] = buildAnimeEmbedUrl(provider, mal.malId, animeEpisode, subOrDub);
     }
+    const chosenProvider = ANIME_EMBED_PROVIDERS.find(p => p.id === requestedServerId) || ANIME_EMBED_PROVIDERS[0];
+    return res.json({
+      url: animeQueries[chosenProvider.id],
+      providerName: chosenProvider.name,
+      providerId: chosenProvider.id,
+      mediaType,
+      playbackId: mal.malId,
+      isAnime: true,
+      malId: mal.malId,
+      malTitle: mal.title,
+      subOrDub,
+      animeQueries,
+      providers: ANIME_EMBED_PROVIDERS.map(({ id: pid, name }) => ({ id: pid, name }))
+    });
   }
 
   const config = getEmbedProviderConfig(requestedServerId);
@@ -1603,7 +1602,7 @@ app.get('/api/tv/:id/seasons/:seasonNumber/episodes', async (req, res) => {
   if (!TMDB_API_READ_ACCESS_TOKEN) return res.status(503).json({ error: 'TMDB is not configured.' });
   const id = String(req.params.id || '');
   const seasonNumber = Number(req.params.seasonNumber);
-  if (!/^\d{1,12}$/.test(id) || !Number.isInteger(seasonNumber) || seasonNumber < 0 || seasonNumber > 99) {
+  if (!/^\d{1,12}$/.test(id) || !Number.isInteger(seasonNumber) || seasonNumber < 0 || seasonNumber > 999) {
     return res.status(400).json({ error: 'Invalid TV series or season number.' });
   }
   const cacheKey = `tv-episodes:${id}:${seasonNumber}`;
