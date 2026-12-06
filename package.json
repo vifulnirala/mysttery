@@ -1,27 +1,18 @@
 {
-  "name": "mystery-vault",
+  "name": "mystery-vault-web",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Mystery Vault movie search and torrent streaming web app",
+  "description": "Mystery Vault TMDB & Anime web streaming app for Render",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "postinstall": "node scripts/fix-webtorrent-infohash.cjs",
     "start": "node server.js",
-    "check": "node --check server.js && node --check public/js/shell.js && node --check public/js/app.js && node --check public/js/home-feed.js && node --check public/js/watchlist.js && node --check public/js/continue-watching.js && node --check public/js/settings.js && node --check desktop/main.js && node --check desktop/preload.js",
-    "desktop": "electron .",
-    "dist:win": "electron-builder --win nsis"
+    "check": "node --check server.js && node --check public/js/shell.js && node --check public/js/app.js && node --check public/js/home-feed.js && node --check public/js/watchlist.js && node --check public/js/settings.js"
   },
   "dependencies": {
     "dotenv": "^18.0.9",
-    "express": "^4.21.2",
-    "webtorrent": "2.8.5"
-  },
-  "main": "desktop/main.js",
-  "devDependencies": {
-    "electron": "^35.1.5",
-    "electron-builder": "^26.0.12"
+    "express": "^4.21.2"
   }
 }
