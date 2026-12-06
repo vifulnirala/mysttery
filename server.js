@@ -5,6 +5,19 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import dns from 'node:dns';
+
+// Prefer IPv4 on dual-stack hosts (fixes Node undici "fetch failed" timeouts on Render/cloud hosts).
+try { dns.setDefaultResultOrder('ipv4first'); } catch (_) {}
+
+const JIKAN_COOLDOWN_MS = 5 * 60 * 1000;
+let jikanCooldownUntil = 0;
+
+function describeFetchError(error) {
+  if (!error) return 'unknown error';
+  const cause = error.cause?.code || error.cause?.message || '';
+  return cause ? `${error.message} (${cause})` : String(error.message || error);
+}
 
 const APP_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PORT = 3000;
@@ -430,20 +443,34 @@ async function resolveMalIdByName(rawTitle, { mediaType = 'tv', year = '', seaso
 
   let candidates = [];
   try {
-    candidates = await fetchJikanCandidates(cleaned);
+    candidates = await fetchMalPrefixCandidates(cleaned);
     if (queryTerm !== cleaned) {
-      const seasonCandidates = await fetchJikanCandidates(queryTerm).catch(() => []);
+      const seasonCandidates = await fetchMalPrefixCandidates(queryTerm).catch(() => []);
       if (seasonCandidates.length) candidates = [...seasonCandidates, ...candidates];
     }
   } catch (error) {
-    console.warn(`[Jikan MAL] Lookup failed for "${cleaned}": ${error.message}`);
+    console.warn(`[MAL prefix] Lookup failed for "${cleaned}": ${describeFetchError(error)}`);
+  }
+
+  if (!candidates.length && Date.now() >= jikanCooldownUntil) {
+    try {
+      candidates = await fetchJikanCandidates(cleaned);
+      if (queryTerm !== cleaned) {
+        const seasonCandidates = await fetchJikanCandidates(queryTerm).catch(() => []);
+        if (seasonCandidates.length) candidates = [...seasonCandidates, ...candidates];
+      }
+    } catch (error) {
+      jikanCooldownUntil = Date.now() + JIKAN_COOLDOWN_MS;
+      console.warn(`[Jikan MAL] Lookup failed for "${cleaned}" (pausing Jikan 5m): ${describeFetchError(error)}`);
+    }
   }
 
   if (!candidates.length) {
-    try { candidates = await fetchMalPrefixCandidates(cleaned); } catch (_) {}
-  }
-  if (!candidates.length) {
-    try { candidates = await fetchAniListMalCandidates(cleaned); } catch (_) {}
+    try {
+      candidates = await fetchAniListMalCandidates(cleaned);
+    } catch (error) {
+      console.warn(`[AniList MAL] Lookup failed for "${cleaned}": ${describeFetchError(error)}`);
+    }
   }
   if (!candidates.length) return null;
 
@@ -693,7 +720,7 @@ app.get('/api/anime-search', async (req, res) => {
   if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters to search.' });
   if (query.length > 120) return res.status(400).json({ error: 'Search query is too long.' });
 
-  const cacheKey = `jikan-search:${query.toLowerCase()}`;
+  const cacheKey = `anime-search:${query.toLowerCase()}`;
   const cached = getCachedValue(cacheKey);
   if (cached) {
     res.set('Cache-Control', 'public, max-age=180');
@@ -701,84 +728,142 @@ app.get('/api/anime-search', async (req, res) => {
   }
 
   let results = [];
+  let hadProviderSuccess = false;
+
+  // 1. Primary: Official MyAnimeList search/prefix.json (fast, reliable, real MAL IDs)
   try {
-    const url = new URL('https://api.jikan.moe/v4/anime');
-    url.searchParams.set('q', query);
-    url.searchParams.set('limit', '16');
+    const url = new URL('https://myanimelist.net/search/prefix.json');
+    url.searchParams.set('type', 'anime');
+    url.searchParams.set('keyword', query.slice(0, 100));
     const response = await fetchWithLogarithmicBackoff(
       url,
-      { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 5000, maxRetries: 0 },
-      'Jikan anime search'
+      { headers: { accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mystery-Vault/1.0' }, timeoutMs: 6000, maxRetries: 1 },
+      'MAL prefix search'
     );
-    if (!response.ok) throw new Error(`Jikan returned HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`MAL prefix returned HTTP ${response.status}`);
     const data = await response.json();
-    const raw = Array.isArray(data?.data) ? data.data : [];
-    results = raw
-      .filter(item => Number.isInteger(Number(item?.mal_id)) && Number(item.mal_id) > 0)
+    const cat = Array.isArray(data?.categories) ? data.categories.find(c => c?.type === 'anime') : null;
+    const items = Array.isArray(cat?.items) ? cat.items : [];
+    hadProviderSuccess = true;
+    results = items
+      .filter(item => Number.isInteger(Number(item?.id)) && Number(item.id) > 0)
       .map(item => {
-        const typeStr = String(item.type || '').toUpperCase();
+        const typeStr = String(item?.payload?.media_type || '').toUpperCase();
         const mediaType = typeStr === 'MOVIE' ? 'movie' : 'tv';
-        const yearVal = item.year || item?.aired?.prop?.from?.year || '';
-        const poster = item?.images?.webp?.image_url || item?.images?.jpg?.image_url || null;
-        const genres = [
-          ...(Array.isArray(item.genres) ? item.genres.map(g => g?.name) : []),
-          ...(Array.isArray(item.themes) ? item.themes.map(g => g?.name) : [])
-        ].filter(Boolean);
         return {
-          malId: String(item.mal_id),
+          malId: String(item.id),
           mediaType,
-          animeType: item.type || (mediaType === 'movie' ? 'Movie' : 'TV'),
-          title: String(item.title_english || item.title || 'Untitled'),
-          year: yearVal ? String(yearVal) : '',
-          episodes: Number.isInteger(Number(item.episodes)) && Number(item.episodes) > 0 ? Number(item.episodes) : null,
-          score: Number.isFinite(Number(item.score)) ? Number(item.score) : null,
-          overview: String(item.synopsis || ''),
-          posterUrl: poster,
-          genres,
+          animeType: item?.payload?.media_type || (mediaType === 'movie' ? 'Movie' : 'TV'),
+          title: String(item.name || 'Untitled'),
+          year: item?.payload?.start_year ? String(item.payload.start_year) : '',
+          episodes: null,
+          score: Number.isFinite(Number(item?.payload?.score)) ? Number(item.payload.score) : null,
+          overview: [item?.payload?.aired, item?.payload?.status].filter(Boolean).join(' · '),
+          posterUrl: item.image_url || item.thumbnail_url || null,
+          genres: ['Animation', 'Anime'],
           provider: 'Anime',
           isAnime: true
         };
       });
-  } catch (jikanError) {
-    console.warn('Jikan anime search error, falling back to MAL prefix:', jikanError.message);
+  } catch (malError) {
+    console.warn('[MAL prefix] Anime search failed:', describeFetchError(malError));
+  }
+
+  // 2. Fallback: Jikan v4 (with 5-minute circuit breaker when Jikan is unreachable/503)
+  if (!results.length && Date.now() >= jikanCooldownUntil) {
     try {
-      const url = new URL('https://myanimelist.net/search/prefix.json');
-      url.searchParams.set('type', 'anime');
-      url.searchParams.set('keyword', query.slice(0, 100));
+      const url = new URL('https://api.jikan.moe/v4/anime');
+      url.searchParams.set('q', query);
+      url.searchParams.set('limit', '16');
       const response = await fetchWithLogarithmicBackoff(
         url,
-        { headers: { accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mystery-Vault/1.0' }, timeoutMs: 5000, maxRetries: 0 },
-        'MAL prefix search'
+        { headers: { accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' }, timeoutMs: 5000, maxRetries: 0 },
+        'Jikan anime search'
       );
-      if (response.ok) {
-        const data = await response.json();
-        const cat = Array.isArray(data?.categories) ? data.categories.find(c => c?.type === 'anime') : null;
-        const items = Array.isArray(cat?.items) ? cat.items : [];
-        results = items
-          .filter(item => Number.isInteger(Number(item?.id)) && Number(item.id) > 0)
-          .map(item => {
-            const typeStr = String(item?.payload?.media_type || '').toUpperCase();
-            const mediaType = typeStr === 'MOVIE' ? 'movie' : 'tv';
-            return {
-              malId: String(item.id),
-              mediaType,
-              animeType: item?.payload?.media_type || (mediaType === 'movie' ? 'Movie' : 'TV'),
-              title: String(item.name || 'Untitled'),
-              year: item?.payload?.start_year ? String(item.payload.start_year) : '',
-              episodes: null,
-              score: Number.isFinite(Number(item?.payload?.score)) ? Number(item.payload.score) : null,
-              overview: String(item?.payload?.aired || ''),
-              posterUrl: item.image_url || item.thumbnail_url || null,
-              genres: ['Animation', 'Anime'],
-              provider: 'Anime',
-              isAnime: true
-            };
-          });
-      }
-    } catch (malError) {
-      console.warn('MAL prefix search fallback failed:', malError.message);
-      return res.status(502).json({ error: 'Could not search anime right now.' });
+      if (!response.ok) throw new Error(`Jikan returned HTTP ${response.status}`);
+      const data = await response.json();
+      const raw = Array.isArray(data?.data) ? data.data : [];
+      hadProviderSuccess = true;
+      results = raw
+        .filter(item => Number.isInteger(Number(item?.mal_id)) && Number(item.mal_id) > 0)
+        .map(item => {
+          const typeStr = String(item.type || '').toUpperCase();
+          const mediaType = typeStr === 'MOVIE' ? 'movie' : 'tv';
+          const yearVal = item.year || item?.aired?.prop?.from?.year || '';
+          const poster = item?.images?.webp?.image_url || item?.images?.jpg?.image_url || null;
+          const genres = [
+            ...(Array.isArray(item.genres) ? item.genres.map(g => g?.name) : []),
+            ...(Array.isArray(item.themes) ? item.themes.map(g => g?.name) : [])
+          ].filter(Boolean);
+          return {
+            malId: String(item.mal_id),
+            mediaType,
+            animeType: item.type || (mediaType === 'movie' ? 'Movie' : 'TV'),
+            title: String(item.title_english || item.title || 'Untitled'),
+            year: yearVal ? String(yearVal) : '',
+            episodes: Number.isInteger(Number(item.episodes)) && Number(item.episodes) > 0 ? Number(item.episodes) : null,
+            score: Number.isFinite(Number(item.score)) ? Number(item.score) : null,
+            overview: String(item.synopsis || ''),
+            posterUrl: poster,
+            genres,
+            provider: 'Anime',
+            isAnime: true
+          };
+        });
+    } catch (jikanError) {
+      jikanCooldownUntil = Date.now() + JIKAN_COOLDOWN_MS;
+      console.warn('[Jikan] Anime search failed (pausing Jikan 5m):', describeFetchError(jikanError));
     }
+  }
+
+  // 3. Fallback: AniList GraphQL (returns idMal + full metadata)
+  if (!results.length) {
+    try {
+      const response = await fetchWithLogarithmicBackoff(
+        'https://graphql.anilist.co',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Mystery-Vault/1.0' },
+          body: JSON.stringify({
+            query: 'query ($search: String) { Page(perPage: 16) { media(search: $search, type: ANIME) { idMal title { romaji english } format seasonYear episodes averageScore description(asHtml: false) coverImage { large } genres } } }',
+            variables: { search: query }
+          }),
+          timeoutMs: 5000,
+          maxRetries: 0
+        },
+        'AniList anime search'
+      );
+      if (!response.ok) throw new Error(`AniList returned HTTP ${response.status}`);
+      const data = await response.json();
+      const list = Array.isArray(data?.data?.Page?.media) ? data.data.Page.media : [];
+      hadProviderSuccess = true;
+      results = list
+        .filter(item => Number.isInteger(Number(item?.idMal)) && Number(item.idMal) > 0)
+        .map(item => {
+          const typeStr = String(item.format || '').toUpperCase();
+          const mediaType = typeStr === 'MOVIE' ? 'movie' : 'tv';
+          return {
+            malId: String(item.idMal),
+            mediaType,
+            animeType: item.format || (mediaType === 'movie' ? 'Movie' : 'TV'),
+            title: String(item?.title?.english || item?.title?.romaji || 'Untitled'),
+            year: item.seasonYear ? String(item.seasonYear) : '',
+            episodes: Number.isInteger(Number(item.episodes)) && Number(item.episodes) > 0 ? Number(item.episodes) : null,
+            score: Number.isFinite(Number(item.averageScore)) ? Number((Number(item.averageScore) / 10).toFixed(1)) : null,
+            overview: String(item.description || '').replace(/<[^>]+>/g, '').slice(0, 320),
+            posterUrl: item?.coverImage?.large || null,
+            genres: Array.isArray(item.genres) && item.genres.length ? item.genres : ['Animation', 'Anime'],
+            provider: 'Anime',
+            isAnime: true
+          };
+        });
+    } catch (aniError) {
+      console.warn('[AniList] Anime search fallback failed:', describeFetchError(aniError));
+    }
+  }
+
+  if (!hadProviderSuccess && !results.length) {
+    return res.status(502).json({ error: 'Could not search anime right now.' });
   }
 
   const payload = setCachedValue(cacheKey, { results }, 5 * 60 * 1000);
