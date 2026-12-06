@@ -6,7 +6,7 @@ const searchInput = document.getElementById('search');
 const statusBanner = document.getElementById('status-banner');
 const playerModal = document.getElementById('player-modal');
 const nowPlaying = document.getElementById('now-playing');
-const externalFrame = document.getElementById('external-player-frame');
+let externalFrame = document.getElementById('external-player-frame');
 const externalPlayerControls = document.getElementById('external-player-controls');
 const externalServerControl = document.getElementById('external-server-control');
 const externalServerSelect = document.getElementById('external-server-select');
@@ -28,6 +28,8 @@ let activeExternalTitle = '';
 let activeExternalServerId = null;
 let activeAnimeServerId = 'vidlink';
 let activeAnimeTrack = 'sub';
+let activeExternalUrl = '';
+let activeSandboxOverride = null;
 let activeAnimeQueries = null;
 const animeTrackLabel = document.getElementById('anime-track-label');
 const animeTrackSelect = document.getElementById('anime-track-select');
@@ -338,6 +340,8 @@ function renderMoreResults(reset = false) {
 }
 
 function closePlayer() {
+  activeExternalUrl = '';
+  activeSandboxOverride = null;
   externalFrame.src = 'about:blank';
   externalFrame.removeAttribute('src');
   hideModal(playerModal);
@@ -368,9 +372,20 @@ const externalConfigPromise = fetch('/api/embed-config')
     return externalProviders;
   });
 
-function applyExternalSandbox() {
-  if (sandboxEnabled) externalFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation');
-  else externalFrame.removeAttribute('sandbox');
+function loadExternalFrame(url, { useSandbox = true, title = 'External video player' } = {}) {
+  const nextFrame = document.createElement('iframe');
+  nextFrame.id = 'external-player-frame';
+  nextFrame.title = title;
+  nextFrame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+  nextFrame.allowFullscreen = true;
+  nextFrame.setAttribute('referrerpolicy', 'no-referrer');
+  if (useSandbox) {
+    nextFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation');
+  }
+  externalFrame.replaceWith(nextFrame);
+  externalFrame = nextFrame;
+  activeExternalUrl = url;
+  externalFrame.src = url;
 }
 
 async function playExternalPlayer(payload, displayTitle = '', serverId = '', meta = null) {
@@ -412,8 +427,11 @@ async function playExternalPlayer(payload, displayTitle = '', serverId = '', met
     } else {
       activeExternalServerId = result.providerId;
     }
-    externalFrame.title = `${result.providerName} player`;
-    applyExternalSandbox();
+    const autoDisabledSandbox = result.sandboxCompatible === false && activeSandboxOverride === null;
+    const effectiveSandbox = activeSandboxOverride !== null
+      ? activeSandboxOverride
+      : (result.sandboxCompatible === false ? false : sandboxEnabled);
+    if (sandboxToggle) sandboxToggle.checked = effectiveSandbox;
     nowPlaying.textContent = displayTitle || `Now playing · ${payload.id}`;
     playerTip.textContent = usingAnime
       ? `Provider: ${result.providerName} · MAL #${result.malId} (${activeAnimeTrack.toUpperCase()}). Switch between VidLink and AnimeEmbed above.`
@@ -441,10 +459,17 @@ async function playExternalPlayer(payload, displayTitle = '', serverId = '', met
     playerSeasonInput.value = String(payload.season ?? 1);
     playerEpisodeInput.value = String(payload.episode ?? 1);
     showModal(playerModal);
-    externalFrame.src = result.url;
+    loadExternalFrame(result.url, { useSandbox: effectiveSandbox, title: `${result.providerName} player` });
     externalStatus.textContent = usingAnime
       ? `Opened ${result.providerName} (MAL #${result.malId}).`
-      : `Opened ${result.providerName}.`;
+      : autoDisabledSandbox
+        ? `Opened ${result.providerName} (sandbox auto-disabled for compatibility).`
+        : `Opened ${result.providerName}.`;
+    if (externalServerStatus) {
+      externalServerStatus.textContent = autoDisabledSandbox
+        ? `Using ${result.providerName} (sandbox auto-disabled).`
+        : `Using ${result.providerName}.`;
+    }
 
     if (window.MysteryVaultContinue && payload?.id && payload?.mediaType) {
       window.MysteryVaultContinue.upsert({
@@ -471,26 +496,39 @@ async function playExternalPlayer(payload, displayTitle = '', serverId = '', met
 }
 
 sandboxToggle?.addEventListener('change', async () => {
-  sandboxEnabled = sandboxToggle.checked;
+  const nextChecked = sandboxToggle.checked;
+  sandboxEnabled = nextChecked;
+  activeSandboxOverride = nextChecked;
   localStorage.setItem(SANDBOX_KEY, String(sandboxEnabled));
-  if (activeExternalPayload) {
+  if (activeExternalUrl) {
+    loadExternalFrame(activeExternalUrl, {
+      useSandbox: nextChecked,
+      title: externalFrame.title || 'External video player'
+    });
+    if (externalServerStatus) {
+      externalServerStatus.textContent = nextChecked
+        ? 'Reloaded player with sandbox enabled.'
+        : 'Reloaded player without sandbox.';
+    }
+  } else if (activeExternalPayload) {
     await playExternalPlayer(activeExternalPayload, activeExternalTitle, externalServerSelect.value || '');
   }
 });
 
 externalServerSelect.addEventListener('change', async () => {
   if (!activeExternalPayload || !externalServerSelect.value) return;
+  activeSandboxOverride = null;
   const nextServer = externalServerSelect.value;
   if (activeAnimeQueries && activeAnimeQueries[nextServer]) {
     activeAnimeServerId = nextServer;
-    externalFrame.src = activeAnimeQueries[nextServer];
     const label = externalServerSelect.options[externalServerSelect.selectedIndex]?.text || nextServer;
+    if (sandboxToggle) sandboxToggle.checked = sandboxEnabled;
+    loadExternalFrame(activeAnimeQueries[nextServer], { useSandbox: sandboxEnabled, title: `${label} player` });
     externalServerStatus.textContent = `Using ${label}.`;
     return;
   }
   externalServerStatus.textContent = 'Switching server…';
   await playExternalPlayer(activeExternalPayload, activeExternalTitle, nextServer);
-  externalServerStatus.textContent = `Using ${externalServerSelect.options[externalServerSelect.selectedIndex]?.text || 'selected server'}.`;
 });
 
 animeTrackSelect?.addEventListener('change', async () => {

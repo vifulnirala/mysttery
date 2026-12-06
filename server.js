@@ -624,49 +624,128 @@ app.delete('/api/embed-servers/:id', (req, res) => {
   res.json({ removed: id, providers: readEmbedProviders().map(({ id: pid, name }) => ({ id: pid, name })) });
 });
 
-// Vidcore wraps the actual video player (<iframe id="player" src="https://vidnest.pro/...">)
-// inside an ad page with a 3-click transparent overlay that re-arms every 15s.
-// Unwrap the clean inner player iframe URL server-side so Play/Pause works on the first click.
-async function unwrapVidcorePlayerUrl(vidcoreUrl) {
-  const cacheKey = `vidcore-unwrap:${vidcoreUrl}`;
-  const cached = getCachedValue(cacheKey);
-  if (cached) return cached;
+const SANDBOX_BLOCKER_RE = /(?:\/sbx\.js\b|\/sandbox\.php\b|embedded in a sandboxed frame|frameElement\.hasAttribute\(['"]sandbox['"]\)|document\.domain\s*=\s*document\.domain)/i;
 
+// Inspect embed wrapper pages server-side:
+// 1. Unwrap Vidcore's ad wrapper to its clean inner <iframe id="player"> URL (sandbox-safe).
+// 2. Unwrap Vidsrc's ad wrapper (vidsrc.mov -> vidsrc.sh) and flag sandboxCompatible: false
+//    so the client auto-disables sandbox cleanly.
+// 3. Auto-detect sandbox blockers (sbx.js / sandbox.php / document.domain traps) on any
+//    other embed provider (cached 60m per origin) so future provider changes keep working.
+async function inspectAndPrepareEmbedUrl(rawUrl, providerId = '') {
+  const parsedUrl = new URL(rawUrl);
+  const host = parsedUrl.hostname.toLowerCase();
+  const isVidcore = providerId === 'vidcore' || /(?:^|\.)vidcore\.org$/i.test(host);
+  const isVidsrc = providerId === 'vidsrc' || /(?:^|\.)vidsrc\.[a-z]+$/i.test(host);
+
+  if (isVidcore) {
+    const cacheKey = `embed-prep:vidcore:${rawUrl}`;
+    const cached = getCachedValue(cacheKey);
+    if (cached) return cached;
+    try {
+      const response = await fetchWithLogarithmicBackoff(
+        rawUrl,
+        {
+          headers: {
+            accept: 'text/html,application/xhtml+xml',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          },
+          timeoutMs: 5000,
+          maxRetries: 0
+        },
+        'Vidcore unwrap'
+      );
+      if (response.ok) {
+        const html = await response.text();
+        for (const match of html.matchAll(/<iframe\b[^>]*>/gi)) {
+          const tag = match[0];
+          const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+          if (!srcMatch) continue;
+          const candidate = srcMatch[1].trim();
+          if (!/^https:\/\//i.test(candidate) || /1xbet|ads\.html/i.test(candidate)) continue;
+          if (/\bid\s*=\s*["']player["']/i.test(tag) || /\/(?:movie|tv)\//i.test(candidate)) {
+            const inner = new URL(candidate);
+            if (inner.protocol === 'https:') {
+              return setCachedValue(cacheKey, { url: inner.toString(), sandboxCompatible: true }, 15 * 60 * 1000);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[Vidcore unwrap] Falling back to wrapper URL: ${describeFetchError(error)}`);
+    }
+    return { url: rawUrl, sandboxCompatible: true };
+  }
+
+  if (isVidsrc) {
+    const cacheKey = `embed-prep:vidsrc:${rawUrl}`;
+    const cached = getCachedValue(cacheKey);
+    if (cached) return cached;
+    try {
+      const response = await fetchWithLogarithmicBackoff(
+        rawUrl,
+        {
+          headers: {
+            accept: 'text/html,application/xhtml+xml',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          },
+          timeoutMs: 5000,
+          maxRetries: 0
+        },
+        'Vidsrc unwrap'
+      );
+      if (response.ok) {
+        const html = await response.text();
+        for (const match of html.matchAll(/<iframe\b[^>]*>/gi)) {
+          const tag = match[0];
+          const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+          if (!srcMatch) continue;
+          const candidate = srcMatch[1].trim();
+          if (!/^https:\/\//i.test(candidate) || /ads\.html/i.test(candidate)) continue;
+          if (/\/embed\//i.test(candidate)) {
+            const inner = new URL(candidate);
+            if (inner.protocol === 'https:') {
+              return setCachedValue(cacheKey, { url: inner.toString(), sandboxCompatible: false }, 15 * 60 * 1000);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[Vidsrc unwrap] Falling back to wrapper URL: ${describeFetchError(error)}`);
+    }
+    return setCachedValue(cacheKey, { url: rawUrl, sandboxCompatible: false }, 15 * 60 * 1000);
+  }
+
+  // Generic future-proof sandbox-blocker check cached per origin (60m TTL, fast 2.5s cap).
+  const originKey = `embed-sandbox-compat:${parsedUrl.origin}`;
+  const cachedCompat = getCachedValue(originKey);
+  if (cachedCompat !== null) {
+    return { url: rawUrl, sandboxCompatible: Boolean(cachedCompat) };
+  }
+
+  let sandboxCompatible = true;
   try {
     const response = await fetchWithLogarithmicBackoff(
-      vidcoreUrl,
+      rawUrl,
       {
         headers: {
           accept: 'text/html,application/xhtml+xml',
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         },
-        timeoutMs: 5000,
+        timeoutMs: 2500,
         maxRetries: 0
       },
-      'Vidcore unwrap'
+      'Embed compatibility check'
     );
-    if (!response.ok) return vidcoreUrl;
-    const html = await response.text();
-    const iframeMatches = html.matchAll(/<iframe\b[^>]*>/gi);
-    for (const match of iframeMatches) {
-      const tag = match[0];
-      const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
-      if (!srcMatch) continue;
-      const candidate = srcMatch[1].trim();
-      if (!/^https:\/\//i.test(candidate)) continue;
-      if (/1xbet|ads\.html/i.test(candidate)) continue;
-      const isPlayerId = /\bid\s*=\s*["']player["']/i.test(tag);
-      if (isPlayerId || /\/(?:movie|tv)\//i.test(candidate)) {
-        const parsed = new URL(candidate);
-        if (parsed.protocol === 'https:') {
-          return setCachedValue(cacheKey, parsed.toString(), 15 * 60 * 1000);
-        }
-      }
+    if (response.ok) {
+      const html = (await response.text()).slice(0, 65536);
+      if (SANDBOX_BLOCKER_RE.test(html)) sandboxCompatible = false;
     }
-  } catch (error) {
-    console.warn(`[Vidcore unwrap] Falling back to wrapper URL: ${describeFetchError(error)}`);
+  } catch (_) {
+    // Non-fatal: default to sandboxCompatible: true if probe times out.
   }
-  return vidcoreUrl;
+  setCachedValue(originKey, sandboxCompatible, 60 * 60 * 1000);
+  return { url: rawUrl, sandboxCompatible };
 }
 
 app.post('/api/external-player', async (req, res) => {
@@ -754,11 +833,16 @@ app.post('/api/external-player', async (req, res) => {
     if (url.origin !== config.base.origin || url.protocol !== 'https:') {
       return res.status(500).json({ error: 'Configured embed path must remain on the configured HTTPS provider origin.' });
     }
-    let finalUrl = url.toString();
-    if (config.id === 'vidcore' || /(?:^|\.)vidcore\.org$/i.test(url.hostname)) {
-      finalUrl = await unwrapVidcorePlayerUrl(finalUrl);
-    }
-    res.json({ url: finalUrl, providerName: config.name, providerId: config.id, mediaType, playbackId, isAnime: false });
+    const prepared = await inspectAndPrepareEmbedUrl(url.toString(), config.id);
+    res.json({
+      url: prepared.url,
+      providerName: config.name,
+      providerId: config.id,
+      mediaType,
+      playbackId,
+      isAnime: false,
+      sandboxCompatible: prepared.sandboxCompatible
+    });
   } catch (_) {
     res.status(500).json({ error: 'The configured provider path is invalid.' });
   }
