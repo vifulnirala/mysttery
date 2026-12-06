@@ -634,6 +634,8 @@
         animeTrackSelect?.classList.toggle('hidden', !usingAnime);
         if (animeTrackSelect && usingAnime) animeTrackSelect.value = activeAnimeTrack;
         const isTv = payload.mediaType === 'tv';
+        externalPlayerControls.classList.remove('hidden');
+        externalServerControl.classList.toggle('hidden', externalServerSelect.options.length < 2);
         externalEpisodeControl.classList.toggle('hidden', !isTv);
         playerSeasonInput.value = String(payload.season ?? 1);
         playerEpisodeInput.value = String(payload.episode ?? 1);

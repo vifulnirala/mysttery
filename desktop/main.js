@@ -293,15 +293,28 @@ async function createWindow() {
   }
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    // Open ordinary external links in the user's default browser, never a new
-    // privileged Electron window. Embedded provider iframes remain in-app.
-    if (/^https:\/\//i.test(url)) void shell.openExternal(url);
-    return { action: 'deny' };
+
+  // Block all popups and external-browser launches (prevents third-party embed
+  // players like Vidcore from opening ad tabs in the user's default browser).
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  // Block all drive-by file downloads initiated by embedded player iframes.
+  mainWindow.webContents.session.on('will-download', (event, item) => {
+    event.preventDefault();
+    try { item.cancel(); } catch (_) {}
   });
+
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const expectedOrigin = `http://127.0.0.1:${serverInfo.port}`;
     if (!url.startsWith(expectedOrigin + '/') && url !== expectedOrigin) event.preventDefault();
+  });
+
+  // Block subframe navigations to direct executable/archive downloads.
+  mainWindow.webContents.on('will-frame-navigate', details => {
+    const targetUrl = String(details?.url || '');
+    if (/\.(?:exe|msi|msix|bat|cmd|ps1|scr|apk|dmg|zip|rar|7z|iso)(?:[?#]|$)/i.test(targetUrl)) {
+      details.preventDefault();
+    }
   });
 
   // Support standard Windows keyboard shortcuts without a legacy menu bar.
