@@ -20,9 +20,119 @@
     const SANDBOX_KEY = 'mystery-vault-player-sandbox';
     let sandboxEnabled = localStorage.getItem(SANDBOX_KEY) !== 'false';
     if (sandboxToggle) sandboxToggle.checked = sandboxEnabled;
+    const playerSeasonLabel = document.getElementById('player-season-label');
     const playerSeasonInput = document.getElementById('player-season');
     const playerEpisodeInput = document.getElementById('player-episode');
     const playerEpisodeStatus = document.getElementById('player-episode-status');
+    const tvSeasonsCache = new Map();
+    let activePlayerSeasons = [];
+
+    function cleanBaseTitle(raw) {
+      return String(raw || '').replace(/\s*[·•]\s*(?:S\d+E\d+|Ep(?:isode)?\s*\d+).*$/i, '').trim();
+    }
+
+    function getLastWatchedForShow(item) {
+      if (!window.MysteryVaultContinue || !item) return null;
+      const all = window.MysteryVaultContinue.getAll();
+      if (item.malId) {
+        const hit = all.find(e => String(e.malId || '') === String(item.malId) || e.id === `anime:mal:${item.malId}`);
+        if (hit) return hit;
+      }
+      if (item.tmdbId) {
+        const hit = all.find(e => String(e.tmdbId || '') === String(item.tmdbId) && e.mediaType === (item.mediaType || 'tv'));
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    async function fetchValidTvSeasons(tmdbId) {
+      const key = String(tmdbId || '').trim();
+      if (!key) return [];
+      if (tvSeasonsCache.has(key)) return tvSeasonsCache.get(key);
+      try {
+        const response = await fetch(`/api/tv/${encodeURIComponent(key)}/seasons`);
+        const data = await response.json();
+        if (!response.ok) return [];
+        const seasons = (Array.isArray(data.seasons) ? data.seasons : [])
+          .filter(s => Number.isInteger(Number(s.seasonNumber)) && Number(s.episodeCount) > 0)
+          .sort((a, b) => Number(a.seasonNumber) - Number(b.seasonNumber));
+        tvSeasonsCache.set(key, seasons);
+        return seasons;
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function populateEpisodeDropdown(maxEpisodes, selectedEpisode) {
+      if (!playerEpisodeInput) return;
+      const total = Math.max(1, Number(maxEpisodes) || 1);
+      const target = Math.min(total, Math.max(1, Number(selectedEpisode) || 1));
+      playerEpisodeInput.replaceChildren();
+      const frag = document.createDocumentFragment();
+      for (let ep = 1; ep <= total; ep += 1) {
+        const opt = document.createElement('option');
+        opt.value = String(ep);
+        opt.textContent = `Episode ${ep}`;
+        frag.append(opt);
+      }
+      playerEpisodeInput.append(frag);
+      playerEpisodeInput.value = String(target);
+    }
+
+    async function syncPlayerSeasonEpisodeSelects(payload, mergedMeta, usingAnime) {
+      if (!playerSeasonInput || !playerEpisodeInput || payload?.mediaType !== 'tv') return;
+      const curSeason = Number(payload.season ?? 1);
+      const curEpisode = Number(payload.episode ?? 1);
+      if (usingAnime) {
+        activePlayerSeasons = [];
+        playerSeasonLabel?.classList.add('hidden');
+        playerSeasonInput.classList.add('hidden');
+        playerSeasonInput.replaceChildren();
+        const sOpt = document.createElement('option');
+        sOpt.value = '1';
+        sOpt.textContent = 'Season 1';
+        playerSeasonInput.append(sOpt);
+        playerSeasonInput.value = '1';
+        const knownMax = Number(mergedMeta?.episodes || payload?.episodes || 0);
+        const totalEps = knownMax > 0 ? Math.max(knownMax, curEpisode) : Math.max(24, curEpisode + 12);
+        populateEpisodeDropdown(totalEps, curEpisode);
+        return;
+      }
+
+      playerSeasonLabel?.classList.remove('hidden');
+      playerSeasonInput.classList.remove('hidden');
+      const seasons = await fetchValidTvSeasons(payload.id);
+      activePlayerSeasons = seasons;
+      playerSeasonInput.replaceChildren();
+      if (!seasons.length) {
+        const opt = document.createElement('option');
+        opt.value = String(curSeason);
+        opt.textContent = `Season ${curSeason}`;
+        playerSeasonInput.append(opt);
+        playerSeasonInput.value = String(curSeason);
+        populateEpisodeDropdown(Math.max(24, curEpisode), curEpisode);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      seasons.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = String(s.seasonNumber);
+        opt.textContent = `${s.name || `Season ${s.seasonNumber}`} (${s.episodeCount} eps)`;
+        frag.append(opt);
+      });
+      playerSeasonInput.append(frag);
+      const matched = seasons.find(s => Number(s.seasonNumber) === curSeason) || seasons[0];
+      playerSeasonInput.value = String(matched.seasonNumber);
+      populateEpisodeDropdown(matched.episodeCount, curEpisode);
+    }
+
+    playerSeasonInput?.addEventListener('change', () => {
+      const selectedSeasonNum = Number(playerSeasonInput.value);
+      const matched = activePlayerSeasons.find(s => Number(s.seasonNumber) === selectedSeasonNum);
+      if (matched) {
+        populateEpisodeDropdown(matched.episodeCount, 1);
+      }
+    });
     const episodePickerModal = document.getElementById('episode-picker-modal');
     const episodePickerContent = document.getElementById('episode-picker-content');
     let externalProviders = [];
@@ -637,28 +747,34 @@
         externalPlayerControls.classList.remove('hidden');
         externalServerControl.classList.toggle('hidden', externalServerSelect.options.length < 2);
         externalEpisodeControl.classList.toggle('hidden', !isTv);
-        playerSeasonInput.value = String(payload.season ?? 1);
-        playerEpisodeInput.value = String(payload.episode ?? 1);
+        if (isTv) {
+          void syncPlayerSeasonEpisodeSelects(payload, mergedMeta, usingAnime);
+        }
         showModal(playerModal);
         // Set src only after opening the modal so a fast iframe load cannot beat the load handler.
         externalFrame.src = result.url;
         externalStatus.textContent = usingAnime
           ? `Opened ${result.providerName} (MAL #${result.malId})${displayTitle ? ` for ${displayTitle}` : ''}.`
           : `Opened ${result.providerName}${displayTitle ? ` for ${displayTitle}` : ''}.`;
-        if (window.MysteryVaultContinue && payload?.id && payload?.mediaType) {
+        if (window.MysteryVaultContinue && (payload?.id || result.malId) && payload?.mediaType) {
+          const cleanTitle = cleanBaseTitle(mergedMeta.title || displayTitle) || `Title ${payload.id || result.malId}`;
           window.MysteryVaultContinue.upsert({
-            id: `tmdb:${payload.mediaType}:${payload.id}`,
+            id: usingAnime ? `anime:mal:${result.malId}` : `tmdb:${payload.mediaType}:${payload.id}`,
             mode: 'external',
-            title: mergedMeta.title || displayTitle || `Title ${payload.id}`,
+            title: cleanTitle,
             year: mergedMeta.year || '',
             poster: mergedMeta.posterUrl || mergedMeta.poster || '',
             backdropUrl: mergedMeta.backdropUrl || '',
-            tmdbId: String(payload.id),
+            tmdbId: usingAnime ? (mergedMeta.tmdbId || '') : String(payload.id),
+            malId: usingAnime ? String(result.malId) : '',
+            isAnime: usingAnime,
+            subOrDub: usingAnime ? activeAnimeTrack : '',
+            episodes: Number(mergedMeta.episodes || 0) || null,
             mediaType: payload.mediaType,
             season: payload.mediaType === 'tv' ? Number(payload.season ?? 1) : null,
             episode: payload.mediaType === 'tv' ? Number(payload.episode ?? 1) : null,
             serverId: result.providerId || '',
-            provider: result.providerName || 'TMDB'
+            provider: result.providerName || (usingAnime ? 'Anime' : 'TMDB')
           });
         }
       } catch (error) {
@@ -776,11 +892,17 @@
           episodesContainer.innerHTML = '<div class="empty">No episodes are listed for this season.</div>';
           return;
         }
+        const lastWatched = getLastWatchedForShow(item);
         const epFragment = document.createDocumentFragment();
         data.episodes.forEach(episode => {
+          const isLast = Boolean(
+            lastWatched &&
+            Number(lastWatched.season) === Number(seasonNumber) &&
+            Number(lastWatched.episode) === Number(episode.episodeNumber)
+          );
           const button = document.createElement('button');
           button.type = 'button';
-          button.className = 'episode-choice';
+          button.className = 'episode-choice' + (isLast ? ' is-last-watched' : '');
           const number = document.createElement('span');
           number.className = 'episode-number';
           number.textContent = `E${String(episode.episodeNumber).padStart(2, '0')}`;
@@ -789,6 +911,12 @@
           const name = document.createElement('strong');
           name.className = 'episode-name';
           name.textContent = episode.name || 'Untitled episode';
+          if (isLast) {
+            const badge = document.createElement('span');
+            badge.className = 'episode-last-badge';
+            badge.textContent = 'Last watched';
+            name.append(badge);
+          }
           const overview = document.createElement('span');
           overview.className = 'episode-overview';
           overview.textContent = episode.overview || 'Select to play this episode';
@@ -830,9 +958,10 @@
       const jumpInput = document.createElement('input');
       jumpInput.type = 'number';
       jumpInput.className = 'select-control';
+      const lastAnimeWatched = getLastWatchedForShow(item);
       jumpInput.min = '1';
-      jumpInput.max = '9999';
-      jumpInput.value = '1';
+      jumpInput.max = String(item.episodes && Number(item.episodes) > 0 ? Number(item.episodes) : 9999);
+      jumpInput.value = String(lastAnimeWatched?.episode || 1);
       jumpInput.inputMode = 'numeric';
       jumpLabel.append(jumpInput);
       const jumpBtn = document.createElement('button');
@@ -910,12 +1039,16 @@
         const response = await fetch(`/api/tv/${encodeURIComponent(item.tmdbId)}/seasons`);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Could not load seasons.');
-        const seasons = Array.isArray(data.seasons) ? data.seasons : [];
+        const seasons = (Array.isArray(data.seasons) ? data.seasons : [])
+          .filter(s => Number.isInteger(Number(s.seasonNumber)) && Number(s.episodeCount) > 0)
+          .sort((a, b) => Number(a.seasonNumber) - Number(b.seasonNumber));
+        if (item.tmdbId) tvSeasonsCache.set(String(item.tmdbId), seasons);
         details.replaceChildren();
         if (!seasons.length) {
           details.innerHTML = '<div class="section-note">No seasons are listed for this show.</div>';
           return;
         }
+        const lastWatched = getLastWatchedForShow(item);
         const label = document.createElement('label');
         label.className = 'season-label';
         label.textContent = 'Choose season';
@@ -927,6 +1060,9 @@
           option.textContent = `${season.name || `Season ${season.seasonNumber}`} · ${season.episodeCount} episodes`;
           select.append(option);
         });
+        if (lastWatched?.season != null && seasons.some(s => Number(s.seasonNumber) === Number(lastWatched.season))) {
+          select.value = String(lastWatched.season);
+        }
         const episodes = document.createElement('div');
         episodes.className = 'episode-list';
         label.append(select);
@@ -1045,30 +1181,86 @@
         }
         return;
       }
+      const baseTitle = cleanBaseTitle(entry.title) || 'Untitled';
+      if (entry.isAnime && entry.malId) {
+        const ep = entry.episode ?? 1;
+        const payload = {
+          mediaType: entry.mediaType === 'movie' ? 'movie' : 'tv',
+          id: entry.tmdbId || entry.malId,
+          idType: entry.tmdbId ? 'tmdb' : 'mal',
+          malId: entry.malId,
+          isAnime: true,
+          subOrDub: entry.subOrDub || activeAnimeTrack || 'sub',
+          season: 1,
+          episode: ep
+        };
+        const label = payload.mediaType === 'tv' ? `${baseTitle} · Ep ${ep}` : baseTitle;
+        void playExternalPlayer(payload, label, entry.serverId || activeAnimeServerId, { ...entry, title: baseTitle });
+        return;
+      }
       if (entry.tmdbId && entry.mediaType) {
+        const s = entry.season ?? 1;
+        const e = entry.episode ?? 1;
         const payload = entry.mediaType === 'tv'
-          ? { mediaType: 'tv', id: entry.tmdbId, idType: 'tmdb', season: entry.season ?? 1, episode: entry.episode ?? 1 }
+          ? { mediaType: 'tv', id: entry.tmdbId, idType: 'tmdb', season: s, episode: e }
           : { mediaType: 'movie', id: entry.tmdbId, idType: 'tmdb' };
-        const title = entry.mediaType === 'tv' && entry.season != null && entry.episode != null
-          ? `${entry.title} · S${entry.season}E${entry.episode}`
-          : entry.title;
-        void playExternalPlayer(payload, title, entry.serverId || '', entry);
+        const title = entry.mediaType === 'tv' ? `${baseTitle} · S${s}E${e}` : baseTitle;
+        void playExternalPlayer(payload, title, entry.serverId || '', { ...entry, title: baseTitle });
+      }
+    }
+
+    function openContinueOptions(entry) {
+      if (!entry) return;
+      const baseTitle = cleanBaseTitle(entry.title) || 'Untitled';
+      if (entry.isAnime && entry.malId && entry.mediaType !== 'movie') {
+        openAnimeEpisodePicker({
+          malId: entry.malId,
+          tmdbId: entry.tmdbId || '',
+          title: baseTitle,
+          year: entry.year || '',
+          posterUrl: entry.poster || '',
+          backdropUrl: entry.backdropUrl || '',
+          episodes: entry.episodes || null,
+          mediaType: 'tv',
+          isAnime: true
+        });
+        return;
+      }
+      if (entry.mediaType === 'tv' && entry.tmdbId) {
+        const dummyCard = document.createElement('article');
+        void expandTmdbShow(dummyCard, {
+          tmdbId: entry.tmdbId,
+          title: baseTitle,
+          year: entry.year || '',
+          posterUrl: entry.poster || '',
+          backdropUrl: entry.backdropUrl || '',
+          mediaType: 'tv'
+        });
+        return;
+      }
+      // For movies or torrents, search the title so the user can pick between servers/movies/torrents.
+      if (baseTitle) {
+        searchInput.value = baseTitle;
+        void searchTorrents();
+        searchSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }
 
     function renderHomeContinueWatching() {
       if (!continueSection || !homeContinueGrid || !window.MysteryVaultContinue) return;
-      const items = window.MysteryVaultContinue.getAll().slice(0, 4);
+      const items = window.MysteryVaultContinue.getAll().slice(0, 6);
       continueSection.classList.toggle('hidden', items.length === 0);
       homeContinueGrid.replaceChildren();
       if (!items.length) return;
       const frag = document.createDocumentFragment();
       items.forEach(item => {
+        const baseTitle = cleanBaseTitle(item.title) || 'Untitled';
+        const isShow = item.mediaType === 'tv';
         const card = document.createElement('article');
         card.className = 'continue-card clickable';
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
-        card.setAttribute('aria-label', 'Resume ' + (item.title || 'title'));
+        card.setAttribute('aria-label', 'Resume ' + baseTitle);
 
         const thumbWrap = document.createElement('div');
         thumbWrap.className = 'continue-thumb-wrap';
@@ -1083,27 +1275,29 @@
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        if (item.tmdbId) {
-          img.dataset.tmdbId = item.tmdbId;
-          img.dataset.mediaType = item.mediaType || '';
-          img.dataset.imageKind = 'backdrop';
-        } else if (item.imdbId) {
-          img.dataset.imdbId = item.imdbId;
-          img.dataset.imageKind = 'backdrop';
-        }
         if (initialArt === POSTER_FALLBACK && (item.tmdbId || item.imdbId)) {
-          img.dataset.needsTmdbImage = '1';
+          img.dataset.hydrateTmdbId = item.tmdbId || '';
+          img.dataset.hydrateMediaType = item.mediaType || '';
+          img.dataset.hydrateImdbId = item.imdbId || '';
+          img.dataset.hydrateKind = 'backdrop';
         }
+        img.onerror = () => {
+          img.onerror = null;
+          img.src = POSTER_FALLBACK;
+        };
+
         const badge = document.createElement('span');
         badge.className = 'provider-pill';
-        badge.textContent = item.mediaType === 'tv' && item.season != null && item.episode != null
-          ? `S${item.season} · E${item.episode}`
-          : (item.mode === 'torrent' ? 'Resume stream' : (item.provider || 'TMDB'));
-        const play = document.createElement('span');
-        play.className = 'play-hint';
-        play.setAttribute('aria-hidden', 'true');
-        play.textContent = '▶';
-        thumbWrap.append(img, badge, play);
+        if (isShow && item.isAnime && item.episode != null) {
+          badge.textContent = `Ep ${item.episode}`;
+        } else if (isShow && item.season != null && item.episode != null) {
+          badge.textContent = `S${item.season} · E${item.episode}`;
+        } else if (item.mode === 'torrent') {
+          badge.textContent = item.duration > 0 ? `${Math.round((item.currentTime / item.duration) * 100)}%` : 'Stream';
+        } else {
+          badge.textContent = item.provider || 'Movie';
+        }
+        thumbWrap.append(img, badge);
 
         if (item.mode === 'torrent' && item.duration > 0 && item.currentTime > 0) {
           const pct = Math.max(2, Math.min(100, Math.round((item.currentTime / item.duration) * 100)));
@@ -1117,11 +1311,39 @@
         info.className = 'continue-info';
         const titleEl = document.createElement('div');
         titleEl.className = 'continue-title';
-        titleEl.textContent = item.title || 'Untitled';
+        titleEl.textContent = baseTitle;
         const metaEl = document.createElement('div');
         metaEl.className = 'continue-meta';
-        metaEl.textContent = [item.year, item.mediaType === 'tv' ? 'TV Series' : item.mediaType === 'movie' ? 'Movie' : item.provider].filter(Boolean).join(' · ');
-        info.append(titleEl, metaEl);
+        const epLabel = isShow
+          ? (item.isAnime && item.episode != null ? `Last: Ep ${item.episode}` : (item.season != null && item.episode != null ? `Last: S${item.season} E${item.episode}` : 'TV Series'))
+          : (item.mediaType === 'movie' ? 'Movie' : item.provider);
+        metaEl.textContent = [item.year, epLabel].filter(Boolean).join(' · ');
+
+        const actions = document.createElement('div');
+        actions.className = 'continue-card-actions';
+
+        const resumeBtn = document.createElement('button');
+        resumeBtn.type = 'button';
+        resumeBtn.className = 'btn btn-primary';
+        resumeBtn.textContent = isShow
+          ? (item.isAnime && item.episode != null ? `▶ Ep ${item.episode}` : (item.season != null && item.episode != null ? `▶ S${item.season} E${item.episode}` : '▶ Resume'))
+          : '▶ Resume';
+        resumeBtn.addEventListener('click', event => {
+          event.stopPropagation();
+          resumeContinueItem(item);
+        });
+
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.className = 'btn btn-secondary';
+        pickBtn.textContent = isShow ? 'Episodes' : 'Choose';
+        pickBtn.addEventListener('click', event => {
+          event.stopPropagation();
+          openContinueOptions(item);
+        });
+
+        actions.append(resumeBtn, pickBtn);
+        info.append(titleEl, metaEl, actions);
         card.append(thumbWrap, info);
 
         const open = () => resumeContinueItem(item);
@@ -1159,8 +1381,12 @@
       const params = new URLSearchParams(location.search);
       const initialQuery = params.get('q');
       const resumeId = params.get('resume');
+      const pickId = params.get('pick');
       if (initialQuery) { searchInput.value = initialQuery; void searchTorrents(); }
-      else if (resumeId && window.MysteryVaultContinue) {
+      else if (pickId && window.MysteryVaultContinue) {
+        const target = window.MysteryVaultContinue.getAll().find(item => item.id === pickId);
+        if (target) openContinueOptions(target);
+      } else if (resumeId && window.MysteryVaultContinue) {
         const target = window.MysteryVaultContinue.getAll().find(item => item.id === resumeId);
         if (target) resumeContinueItem(target);
       }

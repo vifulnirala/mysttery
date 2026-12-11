@@ -346,65 +346,175 @@
     { id: 35, section: document.getElementById('genre-comedy-section'), grid: document.getElementById('genre-comedy-grid'), name: 'comedy' }
   ];
 
-  // Load trending immediately and add top trending backdrop picks to the spotlight carousel.
-  if (trendingGrid) {
-    loadJson('/api/trending', []).then(items => {
-      renderShelf(trendingGrid, items, 'Trending titles are unavailable right now.');
-      const spotlightExtras = items.filter(item => item.backdropUrl || item.posterUrl).slice(0, 3);
-      spotlightExtras.forEach(item => {
-        if (spotlightSlides.some(s => s.tmdbId === item.tmdbId)) return;
-        const { lead, accent } = splitHeadline(item.title);
-        spotlightSlides.push({
-          badge: item.mediaType === 'tv' ? 'TRENDING SERIES' : 'TRENDING MOVIE',
-          lead,
-          accent,
-          desc: item.overview || 'Trending this week on Mystery Vault.',
-          cta: item.mediaType === 'tv' ? 'View Episodes' : 'Play Now',
-          tmdbId: item.tmdbId,
-          mediaType: item.mediaType,
-          title: item.title,
-          year: item.year || '',
-          posterUrl: item.posterUrl || '',
-          backdropUrl: item.backdropUrl || item.posterUrl || '',
-          action: 'open'
-        });
+  // Full home-page cache (in-memory + localStorage) with background stale-while-revalidate refresh.
+  const HOME_CACHE_KEY = 'mystery-vault-home-feed-cache-v1';
+  const renderedFingerprints = new Map();
+
+  function fingerprintItems(items) {
+    if (!Array.isArray(items) || !items.length) return '';
+    return items.map(i => `${i.mediaType || ''}:${i.tmdbId || ''}:${i.title || ''}:${i.posterUrl || ''}`).join('|');
+  }
+
+  function readHomeCache() {
+    if (window.__mvHomeFeedCache && typeof window.__mvHomeFeedCache === 'object') {
+      return window.__mvHomeFeedCache;
+    }
+    try {
+      const raw = localStorage.getItem(HOME_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          window.__mvHomeFeedCache = {
+            trending: Array.isArray(parsed.trending) ? parsed.trending : [],
+            genres: parsed.genres && typeof parsed.genres === 'object' ? parsed.genres : {}
+          };
+          return window.__mvHomeFeedCache;
+        }
+      }
+    } catch (_) {}
+    window.__mvHomeFeedCache = { trending: [], genres: {} };
+    return window.__mvHomeFeedCache;
+  }
+
+  let cacheSaveTimer = null;
+  function persistHomeCache() {
+    if (cacheSaveTimer) clearTimeout(cacheSaveTimer);
+    cacheSaveTimer = setTimeout(() => {
+      cacheSaveTimer = null;
+      try {
+        localStorage.setItem(HOME_CACHE_KEY, JSON.stringify(window.__mvHomeFeedCache));
+      } catch (_) {}
+    }, 300);
+  }
+
+  function scheduleLazyUpdate(fn) {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => fn(), { timeout: 1500 });
+    } else {
+      setTimeout(fn, 16);
+    }
+  }
+
+  function mergeSpotlightFromTrending(items) {
+    const spotlightExtras = (Array.isArray(items) ? items : []).filter(item => item.backdropUrl || item.posterUrl).slice(0, 3);
+    let added = false;
+    spotlightExtras.forEach(item => {
+      if (spotlightSlides.some(s => String(s.tmdbId) === String(item.tmdbId))) return;
+      const { lead, accent } = splitHeadline(item.title);
+      spotlightSlides.push({
+        badge: item.mediaType === 'tv' ? 'TRENDING SERIES' : 'TRENDING MOVIE',
+        lead,
+        accent,
+        desc: item.overview || 'Trending this week on Mystery Vault.',
+        cta: item.mediaType === 'tv' ? 'View Episodes' : 'Play Now',
+        tmdbId: item.tmdbId,
+        mediaType: item.mediaType,
+        title: item.title,
+        year: item.year || '',
+        posterUrl: item.posterUrl || '',
+        backdropUrl: item.backdropUrl || item.posterUrl || '',
+        action: 'open'
       });
-      renderSpotlightDots();
+      added = true;
     });
+    if (added) renderSpotlightDots();
   }
 
-  function loadGenreFeed(feed) {
-    if (!feed.grid || feed.loaded) return;
-    feed.loaded = true;
-    feed.grid.innerHTML = '<div class="empty">Loading ' + feed.name + ' picks…</div>';
-    loadJson('/api/discover?genreId=' + encodeURIComponent(feed.id), []).then(items => {
-      renderShelf(feed.grid, items, 'No ' + feed.name + ' titles found right now.');
-    });
+  function renderShelfIfChanged(cacheSlotKey, grid, items, emptyText, { preserveScroll = false } = {}) {
+    if (!grid) return false;
+    const nextFp = fingerprintItems(items);
+    if (renderedFingerprints.has(cacheSlotKey) && renderedFingerprints.get(cacheSlotKey) === nextFp) {
+      return false;
+    }
+    const prevScroll = preserveScroll ? grid.scrollLeft : 0;
+    renderedFingerprints.set(cacheSlotKey, nextFp);
+    renderShelf(grid, items, emptyText);
+    if (preserveScroll && prevScroll > 0) {
+      requestAnimationFrame(() => {
+        grid.scrollLeft = Math.min(prevScroll, Math.max(0, grid.scrollWidth - grid.clientWidth));
+      });
+    }
+    return true;
   }
 
-  if ('IntersectionObserver' in window) {
-    const contentPane = document.querySelector('.content-pane');
-    const feedBySection = new Map();
-    const observer = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        const feed = feedBySection.get(entry.target);
-        if (feed) {
-          observer.unobserve(entry.target);
-          loadGenreFeed(feed);
+  const homeCache = readHomeCache();
+
+  // 1. Immediately paint the full home page from cache (zero waiting on repeat launches).
+  if (trendingGrid && homeCache.trending.length) {
+    renderShelfIfChanged('trending', trendingGrid, homeCache.trending, 'Trending titles are unavailable right now.');
+    mergeSpotlightFromTrending(homeCache.trending);
+  }
+  feeds.forEach(feed => {
+    const cachedItems = homeCache.genres[String(feed.id)];
+    if (feed.grid && Array.isArray(cachedItems) && cachedItems.length) {
+      renderShelfIfChanged(`genre:${feed.id}`, feed.grid, cachedItems, 'No ' + feed.name + ' titles found right now.');
+    } else if (feed.grid) {
+      feed.grid.innerHTML = '<div class="empty">Loading ' + feed.name + ' picks…</div>';
+    }
+  });
+
+  // 2. Refresh Trending + all 10 Genre shelves in the background (max 3 concurrent) and lazily update only changed shelves.
+  async function refreshHomePageInBackground() {
+    const tasks = [];
+    if (trendingGrid) {
+      tasks.push(async () => {
+        const fresh = await loadJson('/api/trending', null);
+        if (!Array.isArray(fresh) || !fresh.length) {
+          if (!homeCache.trending.length) {
+            renderShelfIfChanged('trending', trendingGrid, [], 'Trending titles are unavailable right now.');
+          }
+          return;
+        }
+        const hadCached = renderedFingerprints.has('trending');
+        if (fingerprintItems(fresh) !== renderedFingerprints.get('trending')) {
+          homeCache.trending = fresh;
+          persistHomeCache();
+          const apply = () => {
+            renderShelfIfChanged('trending', trendingGrid, fresh, 'Trending titles are unavailable right now.', { preserveScroll: hadCached });
+            mergeSpotlightFromTrending(fresh);
+          };
+          if (hadCached) scheduleLazyUpdate(apply);
+          else apply();
         }
       });
-    }, { root: contentPane || null, rootMargin: '120px 0px' });
+    }
 
     feeds.forEach(feed => {
-      const target = feed.section || feed.grid;
-      if (!target) return;
-      feedBySection.set(target, feed);
-      observer.observe(target);
+      if (!feed.grid) return;
+      tasks.push(async () => {
+        const slotKey = `genre:${feed.id}`;
+        const fresh = await loadJson('/api/discover?genreId=' + encodeURIComponent(feed.id), null);
+        if (!Array.isArray(fresh) || !fresh.length) {
+          if (!renderedFingerprints.has(slotKey)) {
+            renderShelfIfChanged(slotKey, feed.grid, [], 'No ' + feed.name + ' titles found right now.');
+          }
+          return;
+        }
+        const hadCached = renderedFingerprints.has(slotKey);
+        if (fingerprintItems(fresh) !== renderedFingerprints.get(slotKey)) {
+          homeCache.genres[String(feed.id)] = fresh;
+          persistHomeCache();
+          const apply = () => {
+            renderShelfIfChanged(slotKey, feed.grid, fresh, 'No ' + feed.name + ' titles found right now.', { preserveScroll: hadCached });
+          };
+          if (hadCached) scheduleLazyUpdate(apply);
+          else apply();
+        }
+      });
     });
-  } else {
-    feeds.forEach(loadGenreFeed);
+
+    const CONCURRENCY = 3;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(CONCURRENCY, tasks.length) }, async () => {
+      while (cursor < tasks.length) {
+        const idx = cursor++;
+        try { await tasks[idx](); } catch (_) {}
+      }
+    });
+    await Promise.all(workers);
   }
+
+  void refreshHomePageInBackground();
 
   // Attach seamless circular (clock-face) horizontal scrolling to every shelf (.feed-row).
   document.querySelectorAll('.section').forEach(section => {

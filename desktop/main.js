@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, Menu, ipcMain, dialog, nativeTheme } from 'electron';
+import { app, BrowserWindow, shell, Menu, ipcMain, dialog, nativeTheme, session } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Reduce idle CPU spikes (mDNS/Cast MediaRouter) and cap Chromium/V8 memory footprint.
 app.commandLine.appendSwitch('disable-features', 'MediaRouter');
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
+app.commandLine.appendSwitch('dns-over-https-mode', 'secure');
 const isWindows = process.platform === 'win32';
 let mainWindow = null;
 let serverInfo = null;
@@ -55,11 +56,17 @@ function readDnsEndpoint() {
   return cachedDnsEndpoint;
 }
 
-function applyDnsEndpoint(endpoint) {
-  app.configureHostResolver({
+async function applyDnsEndpoint(endpoint) {
+  const normalized = normalizeDohEndpoint(endpoint);
+  await app.configureHostResolver({
+    enableBuiltInResolver: true,
     secureDnsMode: 'secure',
-    secureDnsServers: [normalizeDohEndpoint(endpoint)]
+    secureDnsServers: [normalized]
   });
+  try {
+    await session.defaultSession?.clearHostResolverCache?.();
+  } catch (_) {}
+  return normalized;
 }
 
 function getTitleBarOverlayColors(theme) {
@@ -99,10 +106,10 @@ ipcMain.handle('mystery-vault:dns:get', () => {
   };
 });
 
-ipcMain.handle('mystery-vault:dns:set', (_event, value) => {
+ipcMain.handle('mystery-vault:dns:set', async (_event, value) => {
   const endpoint = normalizeDohEndpoint(value);
   // Apply first; persist only after Chromium accepts the configuration.
-  applyDnsEndpoint(endpoint);
+  await applyDnsEndpoint(endpoint);
   const settingsPath = DNS_SETTINGS_PATH();
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   const temporaryPath = settingsPath + '.tmp';
@@ -309,12 +316,108 @@ async function createWindow() {
     if (!url.startsWith(expectedOrigin + '/') && url !== expectedOrigin) event.preventDefault();
   });
 
-  // Block subframe navigations to direct executable/archive downloads.
+  // Block ad/popunder hosts, external OS browser protocols, and drive-by downloads across all frames.
+  const BLOCKED_AD_HOST_RE = /(?:^|\.)(?:1xbet[^.]*\.[^.]+|antiadblocksystems\.com|d3cod80thn7qnd\.cloudfront\.net|kgkjwsubad\.com|ijysugjcq\.com|afders\.org|createlouisville\.org|tagivi\.com|acscdn\.com|popads\.net|popcash\.net|hilltopads\.net|propellerads\.com|onclickalgo\.com|onclickperformance\.com|highperformanceformat\.com|profitablecpmrate\.com|exoclick\.com|juicyads\.com|trafficjunky\.net|tsyndicate\.com|realsrv\.com|doubleclick\.net|googlesyndication\.com|histats\.com|amung\.us)$/i;
+  const ALLOWED_FRAME_PROTOCOLS = new Set(['http:', 'https:', 'about:', 'blob:', 'data:']);
+
+  const isBlockedAdUrl = rawUrl => {
+    try {
+      const parsed = new URL(String(rawUrl || ''));
+      if (!ALLOWED_FRAME_PROTOCOLS.has(parsed.protocol)) return true;
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      if (BLOCKED_AD_HOST_RE.test(parsed.hostname)) return true;
+      if (/\/ads\.html(?:[?#]|$)/i.test(parsed.pathname)) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  mainWindow.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+    const url = String(details?.url || '');
+    if (url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:')) {
+      return callback({ cancel: false });
+    }
+    if (isBlockedAdUrl(url)) {
+      return callback({ cancel: true });
+    }
+    return callback({ cancel: false });
+  });
+
   mainWindow.webContents.on('will-frame-navigate', details => {
     const targetUrl = String(details?.url || '');
-    if (/\.(?:exe|msi|msix|bat|cmd|ps1|scr|apk|dmg|zip|rar|7z|iso)(?:[?#]|$)/i.test(targetUrl)) {
+    if (
+      /\.(?:exe|msi|msix|bat|cmd|ps1|scr|apk|dmg|zip|rar|7z|iso)(?:[?#]|$)/i.test(targetUrl) ||
+      isBlockedAdUrl(targetUrl)
+    ) {
       details.preventDefault();
     }
+  });
+
+  // Strip transparent click-hijack overlays (z-index >= 2147483640) inside third-party embed frames.
+  const EMBED_OVERLAY_CLEANER_JS = `(() => {
+    if (window.__mvOverlayCleanerInstalled) return;
+    window.__mvOverlayCleanerInstalled = true;
+    try { window.open = () => null; } catch (_) {}
+    try {
+      const style = document.createElement('style');
+      style.textContent = 'iframe[src*="ads.html"],iframe[src*="1xbet"],iframe[style*="2147483647"]{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
+      (document.head || document.documentElement).appendChild(style);
+    } catch (_) {}
+    const isTrap = node => {
+      if (!node || node.nodeType !== 1) return false;
+      const tag = node.tagName;
+      if (tag === 'IFRAME') {
+        const s = String(node.getAttribute('src') || '');
+        if (/ads\.html|1xbet/i.test(s)) return true;
+        const st = window.getComputedStyle(node);
+        const z = Number.parseInt(st.zIndex, 10) || 0;
+        if (st.position === 'fixed' && z >= 2147483640) {
+          const r = node.getBoundingClientRect();
+          if (r.width >= window.innerWidth * 0.8 && r.height >= window.innerHeight * 0.8) return true;
+        }
+      } else if (tag === 'DIV' || tag === 'A' || tag === 'SPAN') {
+        if (node.querySelector('video, button, input, svg, canvas')) return false;
+        const st = window.getComputedStyle(node);
+        const z = Number.parseInt(st.zIndex, 10) || 0;
+        if ((st.position === 'fixed' || st.position === 'absolute') && z >= 2147483640) {
+          const r = node.getBoundingClientRect();
+          const bg = String(st.backgroundColor || '');
+          const transparent = !bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || Number.parseFloat(st.opacity) === 0;
+          if (transparent && r.width >= window.innerWidth * 0.8 && r.height >= window.innerHeight * 0.8) return true;
+        }
+      }
+      return false;
+    };
+    const strip = root => {
+      try {
+        if (isTrap(root)) { root.remove(); return; }
+        (root && root.querySelectorAll ? root : document).querySelectorAll('iframe, div, a').forEach(el => {
+          if (isTrap(el)) el.remove();
+        });
+      } catch (_) {}
+    };
+    strip(document);
+    if (document.documentElement) {
+      new MutationObserver(muts => {
+        for (const m of muts) {
+          for (const n of m.addedNodes) { if (n && n.nodeType === 1) strip(n); }
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+  })();`;
+
+  mainWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (isMainFrame) return;
+    try {
+      const frame = mainWindow?.webContents?.mainFrame?.framesInSubtree?.find(
+        f => f.processId === frameProcessId && f.routingId === frameRoutingId
+      );
+      const frameUrl = String(frame?.url || '');
+      if (frame && /^https?:\/\//i.test(frameUrl) && !frameUrl.startsWith(`http://127.0.0.1:${serverInfo.port}`)) {
+        frame.executeJavaScript(EMBED_OVERLAY_CLEANER_JS, true).catch(() => {});
+      }
+    } catch (_) {}
   });
 
   // Support standard Windows keyboard shortcuts without a legacy menu bar.
@@ -340,9 +443,21 @@ async function createWindow() {
 }
 
 if (hasSingleInstanceLock) {
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-navigate', (navEvent, navUrl) => {
+      const expectedOrigin = serverInfo ? `http://127.0.0.1:${serverInfo.port}` : '';
+      if (!expectedOrigin || (!navUrl.startsWith(expectedOrigin + '/') && navUrl !== expectedOrigin)) {
+        navEvent.preventDefault();
+      }
+    });
+  });
+
   app.whenReady().then(async () => {
     try {
-      applyDnsEndpoint(readDnsEndpoint());
+      await applyDnsEndpoint(readDnsEndpoint()).catch(err => {
+        console.warn('[DNS Startup Warning] Could not configure DoH:', err?.message || err);
+      });
       await createWindow();
     } catch (error) {
       console.error('[Desktop Startup Error]', error);

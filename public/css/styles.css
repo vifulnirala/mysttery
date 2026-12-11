@@ -1961,3 +1961,32 @@ html[data-theme="light"] .btn-danger:hover {
     animation: none !important;
   }
 }
+
+/* Continue Watching action row & Last Watched episode highlight */
+.continue-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.continue-card-actions .btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  min-height: 28px;
+}
+.episode-choice.is-last-watched {
+  border-color: var(--accent, #60cdff);
+  background: rgba(96, 205, 255, 0.12);
+}
+.episode-last-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(96, 205, 255, 0.2);
+  color: var(--accent, #60cdff);
+  vertical-align: middle;
+}

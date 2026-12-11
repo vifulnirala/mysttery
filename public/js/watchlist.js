@@ -178,7 +178,14 @@
       const resume = document.createElement('a');
       resume.className = 'btn btn-primary';
       resume.href = '/?resume=' + encodeURIComponent(item.id);
-      resume.textContent = '▶ Resume';
+      resume.textContent = item.mediaType === 'tv' && item.episode != null
+        ? (item.isAnime ? `▶ Ep ${item.episode}` : `▶ S${item.season ?? 1} E${item.episode}`)
+        : '▶ Resume';
+
+      const pick = document.createElement('a');
+      pick.className = 'btn btn-secondary';
+      pick.href = '/?pick=' + encodeURIComponent(item.id);
+      pick.textContent = item.mediaType === 'tv' ? 'Episodes' : 'Choose';
 
       const remove = document.createElement('button');
       remove.className = 'btn btn-danger';
@@ -189,7 +196,7 @@
         renderContinueWatching();
       });
 
-      actions.append(resume, remove);
+      actions.append(resume, pick, remove);
       info.append(title, meta, actions);
       card.append(thumbWrap, info);
       fragment.append(card);
