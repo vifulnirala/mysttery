@@ -1517,6 +1517,48 @@ async function resolveExternalPlaybackId(mediaType, id, idType = '') {
   return setCachedValue(cacheKey, String(data?.imdb_id || id).trim(), 60 * 60 * 1000);
 }
 
+// Unwrap Vidcore's outer ad wrapper (vidcore.org) to its clean inner <iframe id="player"> URL.
+async function unwrapVidcoreEmbedUrl(rawUrl, providerId = '') {
+  try {
+    const parsed = new URL(rawUrl);
+    if (providerId !== 'vidcore' && !/(?:^|\.)vidcore\.org$/i.test(parsed.hostname)) return rawUrl;
+    const cacheKey = `vidcore-unwrap:${rawUrl}`;
+    const cached = getCachedValue(cacheKey);
+    if (cached) return cached;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(rawUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Referer': `${parsed.origin}/`
+        }
+      });
+      if (response.ok) {
+        const html = await response.text();
+        const iframeTags = html.match(/<iframe\b[^>]*>/gi) || [];
+        for (const tag of iframeTags) {
+          const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+          if (!srcMatch) continue;
+          const candidate = srcMatch[1].trim();
+          if (!/^https:\/\//i.test(candidate) || /1xbet|ads\.html/i.test(candidate)) continue;
+          if (/\bid\s*=\s*["']player["']/i.test(tag) || /\/(?:movie|tv)\//i.test(candidate)) {
+            const inner = new URL(candidate);
+            if (inner.protocol === 'https:') {
+              return setCachedValue(cacheKey, inner.toString(), 15 * 60 * 1000);
+            }
+          }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_) {}
+  return rawUrl;
+}
+
 app.post('/api/external-player', async (req, res) => {
   const requestedServerId = String(req.body?.serverId || '').trim().toLowerCase();
   const mediaType = req.body?.mediaType === 'tv' ? 'tv' : req.body?.mediaType === 'movie' ? 'movie' : null;
@@ -1598,7 +1640,8 @@ app.post('/api/external-player', async (req, res) => {
   try {
     const url = new URL(relPath, config.base);
     if (url.origin !== config.base.origin || url.protocol !== 'https:') return res.status(500).json({ error: 'Configured embed path must remain on the configured HTTPS provider origin.' });
-    res.json({ url: url.toString(), providerName: config.name, providerId: config.id, mediaType, playbackId, isAnime });
+    const finalUrl = await unwrapVidcoreEmbedUrl(url.toString(), config.id);
+    res.json({ url: finalUrl, providerName: config.name, providerId: config.id, mediaType, playbackId, isAnime });
   } catch (_) { res.status(500).json({ error: 'The configured provider path is invalid.' }); }
 });
 

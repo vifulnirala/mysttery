@@ -10,6 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.commandLine.appendSwitch('disable-features', 'MediaRouter');
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
 app.commandLine.appendSwitch('dns-over-https-mode', 'secure');
+app.commandLine.appendSwitch('dns-over-https-templates', 'https://dns.adguard-dns.com/dns-query');
 const isWindows = process.platform === 'win32';
 let mainWindow = null;
 let serverInfo = null;
@@ -316,27 +317,104 @@ async function createWindow() {
     if (!url.startsWith(expectedOrigin + '/') && url !== expectedOrigin) event.preventDefault();
   });
 
-  // Block ad/popunder hosts, external OS browser protocols, and drive-by downloads across all frames.
-  const BLOCKED_AD_HOST_RE = /(?:^|\.)(?:1xbet[^.]*\.[^.]+|antiadblocksystems\.com|d3cod80thn7qnd\.cloudfront\.net|kgkjwsubad\.com|ijysugjcq\.com|afders\.org|createlouisville\.org|tagivi\.com|acscdn\.com|popads\.net|popcash\.net|hilltopads\.net|propellerads\.com|onclickalgo\.com|onclickperformance\.com|highperformanceformat\.com|profitablecpmrate\.com|exoclick\.com|juicyads\.com|trafficjunky\.net|tsyndicate\.com|realsrv\.com|doubleclick\.net|googlesyndication\.com|histats\.com|amung\.us)$/i;
+  // Multi-layer ad, popunder, redirect, notification, and click-hijack blocker across all frames.
+  const BLOCKED_AD_HOST_RE = /(?:^|\.)(?:1xbet[^.]*\.[^.]+|antiadblocksystems\.com|d3cod80thn7qnd\.cloudfront\.net|kgkjwsubad\.com|ijysugjcq\.com|afders\.org|createlouisville\.org|tagivi\.com|acscdn\.com|adcash\.com|admaven\.com|ad-maven\.com|adsterra\.com|adspyglass\.com|a-ads\.com|alwingulla\.com|amung\.us|bc\.game|bet365\.com|betterbannerscloud\.com|bidswitch\.net|bongacams\.com|casalemedia\.com|chaturbate\.com|clickadilla\.com|clickadu\.com|cloudflareinsights\.com|criteo\.com|doubleclick\.net|ero-advertising\.com|evadav\.com|exoclick\.com|galaksion\.com|googlesyndication\.com|highperformanceformat\.com|hilltopads\.net|histats\.com|juicyads\.com|linebet\.com|livejasmin\.com|magsrv\.com|mc\.yandex\.ru|melbet\.com|mgid\.com|monetag\.com|mostbet\.com|onclickalgo\.com|onclickperformance\.com|openx\.net|outbrain\.com|parimatch\.com|plugrush\.com|popads\.net|popcash\.net|profitablecpmrate\.com|profitablegate\.com|propellerads\.com|pubmatic\.com|pushground\.com|pushhouse\.com|realsrv\.com|revcontent\.com|richads\.com|rollerads\.com|roobet\.com|rubiconproject\.com|sharethrough\.com|smartadserver\.com|stake\.com|stripchat\.com|taboola\.com|tapad\.com|trafficjunky\.net|trafficstars\.com|tsyndicate\.com|twinrdsrv\.com|yieldmo\.com|zergnet\.com|22bet\.com)$/i;
+  const BLOCKED_AD_PATH_RE = /(?:\/ads\.html|\/popunder|\/clickunder|\/inpage[-_]?push|\/push[-_]?notif|\/pop(?:s|up)?\.js|\/afu\.php|\/pfe\/current\/tag\.min\.js|\/vast\.xml|\/vpaid|\/prebid|\/adserver|\/ad[-_]?tag|\/banner\.php|\/pop\.php|\/redirect\.php|\/track\/click)(?:[?#]|$)/i;
+  const BLOCKED_DOWNLOAD_RE = /\.(?:exe|msi|msix|bat|cmd|ps1|scr|apk|dmg|zip|rar|7z|iso)(?:[?#]|$)/i;
+  const MEDIA_STREAM_RE = /\.(?:m3u8|mpd|ts|m4s|mp4|webm|mkv|vtt|srt|ass|aac|mp3|key)(?:[?#]|$)/i;
   const ALLOWED_FRAME_PROTOCOLS = new Set(['http:', 'https:', 'about:', 'blob:', 'data:']);
+
+  // Cached ad-host blocklist (loaded immediately from disk; refreshed at most once every 24h in background).
+  const ADBLOCK_HOSTS_PATH = path.join(app.getPath('userData'), 'adblock-hosts.txt');
+  const adHostSet = new Set();
+  const loadCachedAdHosts = () => {
+    try {
+      if (!fs.existsSync(ADBLOCK_HOSTS_PATH)) return;
+      const lines = fs.readFileSync(ADBLOCK_HOSTS_PATH, 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        const host = line.trim().toLowerCase();
+        if (host && !host.startsWith('#')) adHostSet.add(host);
+      }
+    } catch (_) {}
+  };
+  const refreshAdHostsInBackground = async () => {
+    try {
+      const stat = fs.existsSync(ADBLOCK_HOSTS_PATH) ? fs.statSync(ADBLOCK_HOSTS_PATH) : null;
+      if (stat && (Date.now() - stat.mtimeMs) < 24 * 60 * 60 * 1000 && adHostSet.size > 500) return;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch('https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext', {
+          signal: controller.signal
+        });
+        if (!resp.ok) return;
+        const text = await resp.text();
+        const hosts = text.split(/\r?\n/)
+          .map(l => l.trim().toLowerCase())
+          .filter(l => l && !l.startsWith('#') && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(l));
+        if (hosts.length < 500) return;
+        adHostSet.clear();
+        for (const h of hosts) adHostSet.add(h);
+        fs.mkdirSync(path.dirname(ADBLOCK_HOSTS_PATH), { recursive: true });
+        const tmp = ADBLOCK_HOSTS_PATH + '.tmp';
+        fs.writeFileSync(tmp, hosts.join('\n'), 'utf8');
+        fs.renameSync(tmp, ADBLOCK_HOSTS_PATH);
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_) {}
+  };
+  loadCachedAdHosts();
+  void refreshAdHostsInBackground();
+
+  const isHostInAdSet = hostname => {
+    if (!adHostSet.size || !hostname) return false;
+    let candidate = hostname.toLowerCase();
+    while (candidate.includes('.')) {
+      if (adHostSet.has(candidate)) return true;
+      const dot = candidate.indexOf('.');
+      if (dot < 0) break;
+      candidate = candidate.slice(dot + 1);
+    }
+    return false;
+  };
 
   const isBlockedAdUrl = rawUrl => {
     try {
       const parsed = new URL(String(rawUrl || ''));
       if (!ALLOWED_FRAME_PROTOCOLS.has(parsed.protocol)) return true;
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') return false;
       if (BLOCKED_AD_HOST_RE.test(parsed.hostname)) return true;
-      if (/\/ads\.html(?:[?#]|$)/i.test(parsed.pathname)) return true;
+      if (isHostInAdSet(parsed.hostname)) return true;
+      if (BLOCKED_AD_PATH_RE.test(parsed.pathname)) return true;
       return false;
     } catch (_) {
       return false;
     }
   };
 
-  mainWindow.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+  const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'media', 'mediaKeySystem']);
+  const ses = mainWindow.webContents.session;
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(ALLOWED_PERMISSIONS.has(permission));
+  });
+  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+
+  ses.webRequest.onBeforeRequest((details, callback) => {
     const url = String(details?.url || '');
     if (url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:')) {
       return callback({ cancel: false });
+    }
+    if (details?.resourceType === 'media' || MEDIA_STREAM_RE.test(url)) {
+      return callback({ cancel: false });
+    }
+    // Block third-party tracking pings and sneaky push-ad service workers.
+    if (details?.resourceType === 'ping') {
+      return callback({ cancel: true });
+    }
+    if (/\/(?:sw|service[-_]?worker)\.js(?:[?#]|$)/i.test(url)) {
+      return callback({ cancel: true });
     }
     if (isBlockedAdUrl(url)) {
       return callback({ cancel: true });
@@ -346,22 +424,72 @@ async function createWindow() {
 
   mainWindow.webContents.on('will-frame-navigate', details => {
     const targetUrl = String(details?.url || '');
-    if (
-      /\.(?:exe|msi|msix|bat|cmd|ps1|scr|apk|dmg|zip|rar|7z|iso)(?:[?#]|$)/i.test(targetUrl) ||
-      isBlockedAdUrl(targetUrl)
-    ) {
+    if (BLOCKED_DOWNLOAD_RE.test(targetUrl) || isBlockedAdUrl(targetUrl)) {
       details.preventDefault();
     }
   });
 
-  // Strip transparent click-hijack overlays (z-index >= 2147483640) inside third-party embed frames.
+  mainWindow.webContents.on('will-redirect', (event, targetUrl, _isInPlace, isMainFrame) => {
+    const expectedOrigin = `http://127.0.0.1:${serverInfo.port}`;
+    if (isMainFrame) {
+      if (!targetUrl.startsWith(expectedOrigin + '/') && targetUrl !== expectedOrigin) {
+        event.preventDefault();
+      }
+      return;
+    }
+    if (BLOCKED_DOWNLOAD_RE.test(targetUrl) || isBlockedAdUrl(targetUrl)) {
+      event.preventDefault();
+    }
+  });
+
+  // Neutralize popups, push-ad service workers, click-hijack anchors, and floating ad overlays in embed frames.
   const EMBED_OVERLAY_CLEANER_JS = `(() => {
     if (window.__mvOverlayCleanerInstalled) return;
     window.__mvOverlayCleanerInstalled = true;
-    try { window.open = () => null; } catch (_) {}
+    try {
+      Object.defineProperty(window, 'open', { value: () => null, writable: false, configurable: false });
+    } catch (_) {
+      try { window.open = () => null; } catch (__) {}
+    }
+    try {
+      if (window.Notification) {
+        Object.defineProperty(window.Notification, 'requestPermission', {
+          value: () => Promise.resolve('denied'),
+          configurable: false
+        });
+      }
+    } catch (_) {}
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.register) {
+        navigator.serviceWorker.register = () => Promise.reject(new Error('Blocked'));
+      }
+    } catch (_) {}
+    try {
+      const origSubmit = HTMLFormElement.prototype.submit;
+      HTMLFormElement.prototype.submit = function () {
+        if (String(this.target || '').toLowerCase() === '_blank') return;
+        return origSubmit.apply(this, arguments);
+      };
+    } catch (_) {}
+    const blockBlankLink = e => {
+      try {
+        const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a) return;
+        const target = String(a.getAttribute('target') || '').toLowerCase();
+        const href = String(a.getAttribute('href') || '');
+        if (target === '_blank' || /ads\.html|1xbet|popunder|clickunder/i.test(href)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      } catch (_) {}
+    };
+    window.addEventListener('click', blockBlankLink, true);
+    window.addEventListener('auxclick', blockBlankLink, true);
+    window.addEventListener('mousedown', blockBlankLink, true);
+    window.addEventListener('pointerdown', blockBlankLink, true);
     try {
       const style = document.createElement('style');
-      style.textContent = 'iframe[src*="ads.html"],iframe[src*="1xbet"],iframe[style*="2147483647"]{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
+      style.textContent = 'iframe[src*="ads.html"],iframe[src*="1xbet"],iframe[style*="2147483647"],a[target="_blank"][style*="fixed"],a[target="_blank"][style*="absolute"]{display:none!important;pointer-events:none!important;visibility:hidden!important;}';
       (document.head || document.documentElement).appendChild(style);
     } catch (_) {}
     const isTrap = node => {
@@ -369,22 +497,28 @@ async function createWindow() {
       const tag = node.tagName;
       if (tag === 'IFRAME') {
         const s = String(node.getAttribute('src') || '');
-        if (/ads\.html|1xbet/i.test(s)) return true;
+        if (/ads\.html|1xbet|popunder|doubleclick|banner/i.test(s)) return true;
         const st = window.getComputedStyle(node);
         const z = Number.parseInt(st.zIndex, 10) || 0;
-        if (st.position === 'fixed' && z >= 2147483640) {
+        if (st.position === 'fixed' && z >= 999999) {
           const r = node.getBoundingClientRect();
-          if (r.width >= window.innerWidth * 0.8 && r.height >= window.innerHeight * 0.8) return true;
+          if (r.width >= window.innerWidth * 0.75 && r.height >= window.innerHeight * 0.75) return true;
         }
-      } else if (tag === 'DIV' || tag === 'A' || tag === 'SPAN') {
-        if (node.querySelector('video, button, input, svg, canvas')) return false;
+      } else if (tag === 'DIV' || tag === 'A' || tag === 'SPAN' || tag === 'SECTION' || tag === 'ASIDE' || tag === 'INS') {
+        if (node.querySelector('video, canvas')) return false;
         const st = window.getComputedStyle(node);
         const z = Number.parseInt(st.zIndex, 10) || 0;
-        if ((st.position === 'fixed' || st.position === 'absolute') && z >= 2147483640) {
+        // 1. Floating fixed in-page popup ad box containing an external _blank link or ad iframe.
+        if (st.position === 'fixed' && z >= 9999 && (tag === 'A' && node.getAttribute('target') === '_blank' || node.querySelector('a[target="_blank"], iframe[src*="ads"], iframe[src*="1xbet"]'))) {
+          return true;
+        }
+        // 2. Full-screen transparent click-hijack overlay over the player.
+        if (node.querySelector('button, input, svg')) return false;
+        if ((st.position === 'fixed' || st.position === 'absolute') && z >= 999) {
           const r = node.getBoundingClientRect();
           const bg = String(st.backgroundColor || '');
           const transparent = !bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || Number.parseFloat(st.opacity) === 0;
-          if (transparent && r.width >= window.innerWidth * 0.8 && r.height >= window.innerHeight * 0.8) return true;
+          if (transparent && r.width >= window.innerWidth * 0.75 && r.height >= window.innerHeight * 0.75) return true;
         }
       }
       return false;
@@ -392,7 +526,7 @@ async function createWindow() {
     const strip = root => {
       try {
         if (isTrap(root)) { root.remove(); return; }
-        (root && root.querySelectorAll ? root : document).querySelectorAll('iframe, div, a').forEach(el => {
+        (root && root.querySelectorAll ? root : document).querySelectorAll('iframe, div, a, span, section, aside, ins').forEach(el => {
           if (isTrap(el)) el.remove();
         });
       } catch (_) {}
@@ -407,8 +541,7 @@ async function createWindow() {
     }
   })();`;
 
-  mainWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
-    if (isMainFrame) return;
+  const injectCleanerIntoFrame = (frameProcessId, frameRoutingId) => {
     try {
       const frame = mainWindow?.webContents?.mainFrame?.framesInSubtree?.find(
         f => f.processId === frameProcessId && f.routingId === frameRoutingId
@@ -418,6 +551,14 @@ async function createWindow() {
         frame.executeJavaScript(EMBED_OVERLAY_CLEANER_JS, true).catch(() => {});
       }
     } catch (_) {}
+  };
+
+  mainWindow.webContents.on('did-frame-navigate', (_event, _url, _httpCode, _statusText, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (!isMainFrame) injectCleanerIntoFrame(frameProcessId, frameRoutingId);
+  });
+
+  mainWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (!isMainFrame) injectCleanerIntoFrame(frameProcessId, frameRoutingId);
   });
 
   // Support standard Windows keyboard shortcuts without a legacy menu bar.
@@ -445,7 +586,17 @@ async function createWindow() {
 if (hasSingleInstanceLock) {
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('did-create-window', childWindow => {
+      try { childWindow.destroy(); } catch (_) {}
+    });
     contents.on('will-navigate', (navEvent, navUrl) => {
+      const expectedOrigin = serverInfo ? `http://127.0.0.1:${serverInfo.port}` : '';
+      if (!expectedOrigin || (!navUrl.startsWith(expectedOrigin + '/') && navUrl !== expectedOrigin)) {
+        navEvent.preventDefault();
+      }
+    });
+    contents.on('will-redirect', (navEvent, navUrl, _isInPlace, isMainFrame) => {
+      if (!isMainFrame) return;
       const expectedOrigin = serverInfo ? `http://127.0.0.1:${serverInfo.port}` : '';
       if (!expectedOrigin || (!navUrl.startsWith(expectedOrigin + '/') && navUrl !== expectedOrigin)) {
         navEvent.preventDefault();
