@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('mysteryVault', Object.freeze({
   getDnsSettings: () => ipcRenderer.invoke('mystery-vault:dns:get'),
   chooseTorrentCacheDirectory: () => ipcRenderer.invoke('mystery-vault:torrent-cache:choose-directory'),
   setDnsEndpoint: endpoint => ipcRenderer.invoke('mystery-vault:dns:set', endpoint),
+  verifyDns: () => ipcRenderer.invoke('mystery-vault:dns:verify'),
   getWatchlist: () => ipcRenderer.invoke('mystery-vault:watchlist:get'),
   saveWatchlist: items => ipcRenderer.invoke('mystery-vault:watchlist:set', items),
   getContinueWatching: () => ipcRenderer.invoke('mystery-vault:continue-watching:get'),

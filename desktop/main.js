@@ -9,8 +9,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Reduce idle CPU spikes (mDNS/Cast MediaRouter) and cap Chromium/V8 memory footprint.
 app.commandLine.appendSwitch('disable-features', 'MediaRouter');
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
-app.commandLine.appendSwitch('dns-over-https-mode', 'secure');
-app.commandLine.appendSwitch('dns-over-https-templates', 'https://dns.adguard-dns.com/dns-query');
 const isWindows = process.platform === 'win32';
 let mainWindow = null;
 let serverInfo = null;
@@ -104,6 +102,37 @@ ipcMain.handle('mystery-vault:dns:get', () => {
     endpoint,
     defaultEndpoint: DEFAULT_DOH_ENDPOINT,
     provider: endpoint === DEFAULT_DOH_ENDPOINT ? 'AdGuard DNS' : 'Custom DNS-over-HTTPS'
+  };
+});
+
+ipcMain.handle('mystery-vault:dns:verify', async () => {
+  const endpoint = readDnsEndpoint();
+  const resolveViaDoh = async host => {
+    try {
+      const res = await session.defaultSession.resolveHost(host, {
+        source: 'dns',
+        cacheUsage: 'allowed'
+      });
+      const ips = Array.isArray(res?.endpoints) ? res.endpoints.map(e => e.address).filter(Boolean) : [];
+      const blocked = ips.length === 0 || ips.every(ip => ip === '0.0.0.0' || ip === '::' || ip === '::0');
+      return { host, ips, blocked, error: null };
+    } catch (err) {
+      return { host, ips: [], blocked: true, error: err?.message || 'Blocked / unresolved' };
+    }
+  };
+  try {
+    await session.defaultSession?.clearHostResolverCache?.();
+  } catch (_) {}
+  const [normal, ad1, ad2] = await Promise.all([
+    resolveViaDoh('example.com'),
+    resolveViaDoh('doubleclick.net'),
+    resolveViaDoh('popads.net')
+  ]);
+  return {
+    endpoint,
+    dohActive: !normal.blocked && ad1.blocked && ad2.blocked,
+    normal,
+    ads: [ad1, ad2]
   };
 });
 

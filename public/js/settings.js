@@ -104,6 +104,26 @@ document.getElementById('dns-use-adguard').addEventListener('click', () => {
   dnsEndpointInput.value = adguardDohEndpoint;
   void applyDnsSetting(adguardDohEndpoint);
 });
+document.getElementById('dns-verify')?.addEventListener('click', async () => {
+  if (!window.mysteryVault?.verifyDns) {
+    dnsSettingsStatus.textContent = 'Live DNS verification is available in the Windows desktop app.';
+    return;
+  }
+  dnsSettingsStatus.textContent = 'Testing Chromium DoH resolver…';
+  try {
+    const res = await window.mysteryVault.verifyDns();
+    const blockedCount = (res.ads || []).filter(a => a.blocked).length;
+    if (res.dohActive) {
+      dnsSettingsStatus.textContent = `Verified: DoH active (${res.endpoint}) · example.com resolved, ${blockedCount}/${res.ads.length} ad test domains blocked.`;
+    } else if (res.normal?.blocked) {
+      dnsSettingsStatus.textContent = `Warning: DoH resolver could not reach example.com (${res.normal.error || 'unresolved'}). Check your network or DoH URL.`;
+    } else {
+      dnsSettingsStatus.textContent = `Warning: example.com resolved, but ad test domains were not blocked (${blockedCount}/${res.ads.length}). Your DNS endpoint may not filter ads.`;
+    }
+  } catch (error) {
+    dnsSettingsStatus.textContent = error.message || 'Could not verify DNS.';
+  }
+});
 
 async function loadDnsSettings() {
   if (!window.mysteryVault?.getDnsSettings) {
