@@ -1189,6 +1189,7 @@ html[data-theme="light"] .btn-danger:hover {
 }
 
 /* Video / External Player Modal */
+#player-modal { z-index: 80; }
 #player-modal .modal-panel {
   width: min(1160px, 100%);
   max-height: 92vh;
@@ -2021,6 +2022,9 @@ html[data-theme="light"] .btn-danger:hover {
   padding: 14px 20px;
   background: linear-gradient(180deg, rgba(16, 16, 16, 0.78) 0%, rgba(16, 16, 16, 0) 100%);
   pointer-events: none;
+}
+html[data-desktop="windows"] .details-topbar {
+  padding-top: 46px;
 }
 .details-topbar button {
   pointer-events: auto;
