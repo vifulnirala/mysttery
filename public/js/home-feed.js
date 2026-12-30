@@ -591,13 +591,18 @@
     // Normalize after smooth scroll finishes so animations never get cut short at the seam.
     row.addEventListener('scrollend', normalizeLoop, { passive: true });
 
-    // Also wrap proactively if continuous trackpad/wheel scrolling nears the far edge of cycle 2.
+    // Also wrap proactively if continuous trackpad/wheel scrolling nears the far edge of cycle 2 (rAF-gated).
+    let scrollRaf = 0;
     row.addEventListener('scroll', () => {
-      const span = getLoopSpan();
-      if (span <= 0) return;
-      if (row.scrollLeft >= (row.scrollWidth - row.clientWidth - 40)) {
-        row.scrollLeft -= span;
-      }
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        const span = getLoopSpan();
+        if (span <= 0) return;
+        if (row.scrollLeft >= (row.scrollWidth - row.clientWidth - 40)) {
+          row.scrollLeft -= span;
+        }
+      });
     }, { passive: true });
 
     const controls = document.createElement('div');
