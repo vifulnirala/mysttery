@@ -40,7 +40,7 @@ jobs:
       - name: Run MysteryVault.Core unit tests
         run: dotnet test native/MysteryVault.Tests/MysteryVault.Tests.csproj --configuration Release --verbosity normal
 
-      - name: Publish MysteryVault.WinUI (win-x64 ReadyToRun)
+      - name: Publish MysteryVault.WinUI (win-x64 self-contained)
         run: >
           msbuild native/MysteryVault.WinUI/MysteryVault.WinUI.csproj
           /restore
@@ -50,7 +50,9 @@ jobs:
           /p:RuntimeIdentifier=win-x64
           /p:PublishDir=..\..\native\publish\win-x64\
           /p:SelfContained=true
-          /p:PublishReadyToRun=true
+          /p:WindowsAppSDKSelfContained=true
+          /p:WindowsPackageType=None
+          /p:PublishReadyToRun=false
           /m
 
       - name: Prepare runtime.env for native app
@@ -64,6 +66,26 @@ jobs:
             Write-Host 'Prepared native runtime.env.'
           } else {
             Write-Host 'TMDB_READ_TOKEN secret not set; skipping runtime.env generation.'
+          }
+
+      - name: Verify required WinUI 3 self-contained runtime files
+        shell: pwsh
+        run: |
+          $dir = "native/publish/win-x64"
+          $required = @(
+            "MysteryVault.exe",
+            "resources.pri",
+            "Microsoft.ui.xaml.dll",
+            "Microsoft.WindowsAppRuntime.dll"
+          )
+          $missing = @()
+          foreach ($f in $required) {
+            $p = Join-Path $dir $f
+            if (-not (Test-Path $p)) { $missing += $f }
+            else { Write-Host "OK: $f ($( (Get-Item $p).Length ) bytes)" }
+          }
+          if ($missing.Count -gt 0) {
+            throw "Missing required WinUI 3 runtime files: $($missing -join ', ')"
           }
 
       - name: Upload native WinUI 3 build artifact

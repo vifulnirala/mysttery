@@ -12,7 +12,6 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         RootNav.SelectedItem = RootNav.MenuItems[0];
-        ContentFrame.Navigate(typeof(HomePage));
     }
 
     public void NavigateToDetails(MediaItem item)
