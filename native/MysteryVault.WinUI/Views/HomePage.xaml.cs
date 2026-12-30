@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -8,13 +9,35 @@ using Windows.System;
 
 namespace MysteryVault.WinUI.Views;
 
+public sealed class HomeShelf
+{
+    public string Title { get; init; } = string.Empty;
+    public IReadOnlyList<MediaItem> Items { get; init; } = Array.Empty<MediaItem>();
+}
+
 public sealed partial class HomePage : Page
 {
+    private static readonly (string Title, int GenreId)[] GenreShelves =
+    {
+        ("Mystery", 9648),
+        ("Action", 28),
+        ("Sci-Fi", 878),
+        ("Thriller", 53),
+        ("Fantasy", 14),
+        ("Adventure", 12),
+        ("Romance", 10749),
+        ("Horror", 27),
+        ("Animation", 16),
+        ("Comedy", 35)
+    };
+
+    private readonly ObservableCollection<HomeShelf> _shelves = new();
     private bool _isReady;
 
     public HomePage()
     {
         InitializeComponent();
+        HomeShelvesRepeater.ItemsSource = _shelves;
         _isReady = true;
     }
 
@@ -27,6 +50,7 @@ public sealed partial class HomePage : Page
         }
         catch (Exception ex)
         {
+            App.WriteCrashLog("HomePage.OnNavigatedTo", ex);
             StatusBanner.Text = $"Could not load home feed: {ex.Message}";
             StatusBanner.Visibility = Visibility.Visible;
         }
@@ -42,24 +66,72 @@ public sealed partial class HomePage : Page
         }
 
         StatusBanner.Visibility = Visibility.Collapsed;
+        _shelves.Clear();
 
+        // Wave 1: Continue Watching, Trending, Recommended, and first 3 genres (instant above-the-fold render).
+        var cwTask = App.Services.Store.GetContinueWatchingAsync();
         var historyTask = App.Services.Store.GetSecretHistoryAsync();
         var trendingTask = App.Services.Tmdb.GetTrendingAsync("all", "week");
-        var mysteryTask = App.Services.Tmdb.DiscoverAsync("movie", genreId: 9648);
+        var wave1Genres = GenreShelves.Take(3)
+            .Select(g => (g.Title, Task: App.Services.Tmdb.DiscoverAsync("movie", genreId: g.GenreId)))
+            .ToList();
 
-        await Task.WhenAll(historyTask, trendingTask, mysteryTask);
+        await Task.WhenAll(
+            cwTask,
+            historyTask,
+            trendingTask,
+            Task.WhenAll(wave1Genres.Select(x => x.Task)));
 
-        TrendingRepeater.ItemsSource = trendingTask.Result;
-        MysteryRepeater.ItemsSource = mysteryTask.Result;
+        if (cwTask.Result.Count > 0)
+        {
+            var cwItems = cwTask.Result.Select(x => new MediaItem
+            {
+                TmdbId = x.TmdbId,
+                MediaType = x.MediaType,
+                Title = x.Title,
+                Year = x.Season is > 0 && x.Episode is > 0 ? $"S{x.Season}E{x.Episode}" : x.Year,
+                PosterUrl = SearchFilterEngine.NormalizePosterUrl(x.PosterUrl),
+                IsAnime = string.Equals(x.MediaType, "anime", StringComparison.OrdinalIgnoreCase)
+            }).ToList();
+
+            _shelves.Add(new HomeShelf { Title = "Continue Watching", Items = cwItems });
+        }
+
+        if (trendingTask.Result.Count > 0)
+        {
+            _shelves.Add(new HomeShelf { Title = "Trending this week", Items = trendingTask.Result });
+        }
 
         if (historyTask.Result.Count > 0)
         {
             var recs = await App.Services.Recommendations.GetRecommendationsAsync(current: null, historyTask.Result, maxResults: 18);
             if (recs.Count > 0)
             {
-                RecommendedRepeater.ItemsSource = recs.Select(r => r.Item).ToList();
-                RecommendedSection.Visibility = Visibility.Visible;
+                _shelves.Add(new HomeShelf
+                {
+                    Title = "Recommended for you",
+                    Items = recs.Select(r => r.Item).ToList()
+                });
             }
+        }
+
+        foreach (var (title, task) in wave1Genres)
+        {
+            if (task.Result.Count > 0)
+                _shelves.Add(new HomeShelf { Title = title, Items = task.Result });
+        }
+
+        // Wave 2: Load remaining 7 genre shelves in parallel so every section is populated smoothly.
+        var wave2Genres = GenreShelves.Skip(3)
+            .Select(g => (g.Title, Task: App.Services.Tmdb.DiscoverAsync("movie", genreId: g.GenreId)))
+            .ToList();
+
+        await Task.WhenAll(wave2Genres.Select(x => x.Task));
+
+        foreach (var (title, task) in wave2Genres)
+        {
+            if (task.Result.Count > 0)
+                _shelves.Add(new HomeShelf { Title = title, Items = task.Result });
         }
     }
 
@@ -153,6 +225,7 @@ public sealed partial class HomePage : Page
         }
         catch (Exception ex)
         {
+            App.WriteCrashLog("HomePage.RunSearchOrFilterAsync", ex);
             StatusBanner.Text = $"Search failed: {ex.Message}";
             StatusBanner.Visibility = Visibility.Visible;
         }

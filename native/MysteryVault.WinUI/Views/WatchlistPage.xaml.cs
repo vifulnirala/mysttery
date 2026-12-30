@@ -58,10 +58,12 @@ public sealed partial class WatchlistPage : Page
             }
 
             ItemsGrid.ItemsSource = items;
+            EmptyStateText.Text = _isContinueMode ? "Nothing in Continue Watching yet." : "Your Watchlist is empty.";
             EmptyStateText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex)
         {
+            App.WriteCrashLog("WatchlistPage.LoadItemsAsync", ex);
             EmptyStateText.Text = $"Could not load list: {ex.Message}";
             EmptyStateText.Visibility = Visibility.Visible;
         }
@@ -97,9 +99,9 @@ public sealed partial class WatchlistPage : Page
 
             await LoadItemsAsync();
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep UI responsive on storage errors.
+            App.WriteCrashLog("WatchlistPage.RemoveItem_Click", ex);
         }
     }
 }

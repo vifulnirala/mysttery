@@ -22,7 +22,16 @@
                 <NavigationViewItem Content="Continue Watching" Tag="continue" Icon="Play" />
             </NavigationView.MenuItems>
 
-            <Frame x:Name="ContentFrame" />
+            <Grid>
+                <Frame x:Name="ContentFrame" />
+                <InfoBar
+                    x:Name="ErrorInfoBar"
+                    IsOpen="False"
+                    Severity="Error"
+                    VerticalAlignment="Bottom"
+                    Margin="20"
+                    Title="Notice" />
+            </Grid>
         </NavigationView>
     </Grid>
 </Window>

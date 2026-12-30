@@ -3,7 +3,8 @@
     x:Class="MysteryVault.WinUI.Views.HomePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:models="using:MysteryVault.Core.Models">
+    xmlns:models="using:MysteryVault.Core.Models"
+    xmlns:views="using:MysteryVault.WinUI.Views">
 
     <Page.Resources>
         <DataTemplate x:Key="PosterCardTemplate" x:DataType="models:MediaItem">
@@ -16,12 +17,25 @@
                 Tag="{x:Bind}">
                 <StackPanel Spacing="6">
                     <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Height="224" Width="156">
-                        <Image Source="{x:Bind PosterUrl}" Stretch="UniformToFill" />
+                        <Image Source="{x:Bind PosterUrl, Converter={StaticResource SafeImageConverter}}" Stretch="UniformToFill" />
                     </Border>
                     <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
                     <TextBlock Text="{x:Bind Year}" FontSize="12" Opacity="0.7" />
                 </StackPanel>
             </Button>
+        </DataTemplate>
+
+        <DataTemplate x:Key="HomeShelfTemplate" x:DataType="views:HomeShelf">
+            <StackPanel Spacing="10" Margin="0,0,0,16">
+                <TextBlock Text="{x:Bind Title}" FontSize="20" FontWeight="SemiBold" />
+                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
+                    <ItemsRepeater ItemsSource="{x:Bind Items}" ItemTemplate="{StaticResource PosterCardTemplate}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Orientation="Horizontal" Spacing="14" />
+                        </ItemsRepeater.Layout>
+                    </ItemsRepeater>
+                </ScrollViewer>
+            </StackPanel>
         </DataTemplate>
     </Page.Resources>
 
@@ -126,41 +140,12 @@
                 </ScrollViewer>
             </StackPanel>
 
-            <!-- Recommended for You Shelf (Secret Last-50 History) -->
-            <StackPanel x:Name="RecommendedSection" Visibility="Collapsed" Spacing="10">
-                <TextBlock Text="Recommended for you" FontSize="20" FontWeight="SemiBold" />
-                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
-                    <ItemsRepeater x:Name="RecommendedRepeater" ItemTemplate="{StaticResource PosterCardTemplate}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Horizontal" Spacing="14" />
-                        </ItemsRepeater.Layout>
-                    </ItemsRepeater>
-                </ScrollViewer>
-            </StackPanel>
-
-            <!-- Trending Now Shelf -->
-            <StackPanel Spacing="10">
-                <TextBlock Text="Trending Now" FontSize="20" FontWeight="SemiBold" />
-                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
-                    <ItemsRepeater x:Name="TrendingRepeater" ItemTemplate="{StaticResource PosterCardTemplate}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Horizontal" Spacing="14" />
-                        </ItemsRepeater.Layout>
-                    </ItemsRepeater>
-                </ScrollViewer>
-            </StackPanel>
-
-            <!-- Mystery Shelf -->
-            <StackPanel Spacing="10">
-                <TextBlock Text="Mystery" FontSize="20" FontWeight="SemiBold" />
-                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
-                    <ItemsRepeater x:Name="MysteryRepeater" ItemTemplate="{StaticResource PosterCardTemplate}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Horizontal" Spacing="14" />
-                        </ItemsRepeater.Layout>
-                    </ItemsRepeater>
-                </ScrollViewer>
-            </StackPanel>
+            <!-- All Home Page Shelves (Continue Watching, Trending, Recommended, Mystery, Action, Sci-Fi, Thriller, Fantasy, Adventure, Romance, Horror, Animation, Comedy) -->
+            <ItemsRepeater x:Name="HomeShelvesRepeater" ItemTemplate="{StaticResource HomeShelfTemplate}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Orientation="Vertical" Spacing="8" />
+                </ItemsRepeater.Layout>
+            </ItemsRepeater>
         </StackPanel>
     </ScrollViewer>
 </Page>

@@ -21,27 +21,16 @@
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="ItemsGrid_ItemClick">
-            <GridView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="172" ItemHeight="296" />
-                </ItemsPanelTemplate>
-            </GridView.ItemsPanel>
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="models:MediaItem">
-                    <Grid Width="156" Padding="4" RowSpacing="6">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="216" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-
-                        <Border Grid.Row="0" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                            <Image Source="{x:Bind PosterUrl}" Stretch="UniformToFill" />
+                    <StackPanel Width="156" Margin="6" Spacing="6">
+                        <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Height="216" Width="156">
+                            <Image Source="{x:Bind PosterUrl, Converter={StaticResource SafeImageConverter}}" Stretch="UniformToFill" />
                         </Border>
 
-                        <TextBlock Grid.Row="1" Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
 
-                        <Grid Grid.Row="2">
+                        <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -55,7 +44,7 @@
                                 Click="RemoveItem_Click"
                                 Tag="{x:Bind}" />
                         </Grid>
-                    </Grid>
+                    </StackPanel>
                 </DataTemplate>
             </GridView.ItemTemplate>
         </GridView>

@@ -15,7 +15,10 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             WriteCrashLog("AppDomain.UnhandledException", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
             WriteCrashLog("TaskScheduler.UnobservedTaskException", e.Exception);
+            e.SetObserved();
+        };
 
         InitializeComponent();
         Services = new AppServices();
@@ -41,9 +44,11 @@ public partial class App : Application
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         WriteCrashLog("Xaml.UnhandledException", e.Exception);
+        e.Handled = true;
+        MainAppWindow?.ShowErrorBanner($"Recovered from error: {e.Exception?.Message ?? e.Message}");
     }
 
-    private static void WriteCrashLog(string source, Exception? ex)
+    public static void WriteCrashLog(string source, Exception? ex)
     {
         try
         {
@@ -55,7 +60,7 @@ public partial class App : Application
         }
         catch
         {
-            // Ignore logging errors during crash teardown.
+            // Ignore logging errors during teardown.
         }
     }
 }

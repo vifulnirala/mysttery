@@ -16,7 +16,7 @@
                 Tag="{x:Bind}">
                 <StackPanel Spacing="6">
                     <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Height="210" Width="148">
-                        <Image Source="{x:Bind PosterUrl}" Stretch="UniformToFill" />
+                        <Image Source="{x:Bind PosterUrl, Converter={StaticResource SafeImageConverter}}" Stretch="UniformToFill" />
                     </Border>
                     <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
                     <TextBlock Text="{x:Bind Year}" FontSize="12" Opacity="0.7" />
