@@ -14,5 +14,7 @@ contextBridge.exposeInMainWorld('mysteryVault', Object.freeze({
   getWatchlist: () => ipcRenderer.invoke('mystery-vault:watchlist:get'),
   saveWatchlist: items => ipcRenderer.invoke('mystery-vault:watchlist:set', items),
   getContinueWatching: () => ipcRenderer.invoke('mystery-vault:continue-watching:get'),
-  saveContinueWatching: items => ipcRenderer.invoke('mystery-vault:continue-watching:set', items)
+  saveContinueWatching: items => ipcRenderer.invoke('mystery-vault:continue-watching:set', items),
+  getSecretHistory: () => ipcRenderer.invoke('mystery-vault:secret-history:get'),
+  saveSecretHistory: items => ipcRenderer.invoke('mystery-vault:secret-history:set', items)
 }));

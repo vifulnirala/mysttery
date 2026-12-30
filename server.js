@@ -1713,12 +1713,38 @@ app.get('/api/title-search', async (req, res) => {
 });
 
 
-// Fetch the season list for a TMDB TV series.
+function filterReleasedSeasons(rawSeasons) {
+  const today = new Date().toISOString().slice(0, 10);
+  return (Array.isArray(rawSeasons) ? rawSeasons : [])
+    .filter(season => {
+      const num = Number(season.season_number);
+      const count = Number(season.episode_count || 0);
+      if (!Number.isInteger(num) || count <= 0) return false;
+      const airDate = String(season.air_date || '').trim();
+      // Exclude seasons that have not aired yet (future or TBA air date).
+      if (num > 0 && (!airDate || airDate > today)) return false;
+      if (num === 0 && airDate && airDate > today) return false;
+      return true;
+    })
+    .map(season => ({
+      seasonNumber: Number(season.season_number),
+      name: String(season.name || `Season ${season.season_number}`),
+      episodeCount: Number(season.episode_count || 0),
+      airDate: String(season.air_date || '')
+    }))
+    .sort((a, b) => {
+      if (a.seasonNumber === 0 && b.seasonNumber !== 0) return 1;
+      if (b.seasonNumber === 0 && a.seasonNumber !== 0) return -1;
+      return a.seasonNumber - b.seasonNumber;
+    });
+}
+
+// Fetch the season list (only already-released seasons) for a TMDB TV series.
 app.get('/api/tv/:id/seasons', async (req, res) => {
   if (!TMDB_API_READ_ACCESS_TOKEN) return res.status(503).json({ error: 'TMDB is not configured.' });
   const id = String(req.params.id || '');
   if (!/^\d{1,12}$/.test(id)) return res.status(400).json({ error: 'Invalid TMDB TV ID.' });
-  const cacheKey = `tv-seasons:${id}`;
+  const cacheKey = `tv-seasons-v2:${id}`;
   const cached = getCachedValue(cacheKey);
   if (cached) {
     res.set('Cache-Control', 'public, max-age=600');
@@ -1732,11 +1758,7 @@ app.get('/api/tv/:id/seasons', async (req, res) => {
     if (!response.ok) throw new Error(`TMDB returned HTTP ${response.status}`);
     const data = await response.json();
     const payload = setCachedValue(cacheKey, {
-      seasons: (Array.isArray(data.seasons) ? data.seasons : []).map(season => ({
-        seasonNumber: Number(season.season_number),
-        name: String(season.name || `Season ${season.season_number}`),
-        episodeCount: Number(season.episode_count || 0)
-      }))
+      seasons: filterReleasedSeasons(data.seasons)
     }, 30 * 60 * 1000);
     res.set('Cache-Control', 'public, max-age=600');
     res.json(payload);
@@ -1746,7 +1768,7 @@ app.get('/api/tv/:id/seasons', async (req, res) => {
   }
 });
 
-// Fetch named episodes for one season of a TMDB TV series.
+// Fetch named episodes (only already-released episodes) for one season of a TMDB TV series.
 app.get('/api/tv/:id/seasons/:seasonNumber/episodes', async (req, res) => {
   if (!TMDB_API_READ_ACCESS_TOKEN) return res.status(503).json({ error: 'TMDB is not configured.' });
   const id = String(req.params.id || '');
@@ -1754,7 +1776,7 @@ app.get('/api/tv/:id/seasons/:seasonNumber/episodes', async (req, res) => {
   if (!/^\d{1,12}$/.test(id) || !Number.isInteger(seasonNumber) || seasonNumber < 0 || seasonNumber > 999) {
     return res.status(400).json({ error: 'Invalid TV series or season number.' });
   }
-  const cacheKey = `tv-episodes:${id}:${seasonNumber}`;
+  const cacheKey = `tv-episodes-v2:${id}:${seasonNumber}`;
   const cached = getCachedValue(cacheKey);
   if (cached) {
     res.set('Cache-Control', 'public, max-age=600');
@@ -1767,18 +1789,264 @@ app.get('/api/tv/:id/seasons/:seasonNumber/episodes', async (req, res) => {
     }, 'TMDB TV episodes');
     if (!response.ok) throw new Error(`TMDB returned HTTP ${response.status}`);
     const data = await response.json();
-    const payload = setCachedValue(cacheKey, {
-      episodes: (Array.isArray(data.episodes) ? data.episodes : []).map(episode => ({
+    const today = new Date().toISOString().slice(0, 10);
+    const episodes = (Array.isArray(data.episodes) ? data.episodes : [])
+      .filter(episode => {
+        const airDate = String(episode.air_date || '').trim();
+        if (seasonNumber > 0 && airDate && airDate > today) return false;
+        if (seasonNumber > 0 && !airDate) return false;
+        if (seasonNumber === 0 && airDate && airDate > today) return false;
+        return true;
+      })
+      .map(episode => ({
         episodeNumber: Number(episode.episode_number),
         name: String(episode.name || 'Untitled episode'),
-        overview: String(episode.overview || '')
-      }))
-    }, 30 * 60 * 1000);
+        overview: String(episode.overview || ''),
+        airDate: String(episode.air_date || ''),
+        runtime: Number(episode.runtime || 0) || null,
+        stillUrl: episode.still_path ? `https://image.tmdb.org/t/p/w300${episode.still_path}` : null
+      }));
+    const payload = setCachedValue(cacheKey, { episodes }, 30 * 60 * 1000);
     res.set('Cache-Control', 'public, max-age=600');
     res.json(payload);
   } catch (error) {
     console.error('TMDB episode list error:', error.message);
     res.status(502).json({ error: 'Could not load episode names from TMDB. Please try again.' });
+  }
+});
+
+// Full movie/TV details endpoint for the Prime Video-style details page.
+app.get('/api/title-details/:mediaType/:id', async (req, res) => {
+  if (!TMDB_API_READ_ACCESS_TOKEN) return res.status(503).json({ error: 'TMDB is not configured.' });
+  const mediaType = req.params.mediaType === 'tv' ? 'tv' : req.params.mediaType === 'movie' ? 'movie' : null;
+  const id = String(req.params.id || '');
+  if (!mediaType || !/^\d{1,12}$/.test(id)) return res.status(400).json({ error: 'Invalid media type or TMDB ID.' });
+  const cacheKey = `title-details:${mediaType}:${id}`;
+  const cached = getCachedValue(cacheKey);
+  if (cached) {
+    res.set('Cache-Control', 'public, max-age=600');
+    return res.json(cached);
+  }
+  try {
+    const response = await fetchWithLogarithmicBackoff(`https://api.themoviedb.org/3/${mediaType}/${id}?language=en-US`, {
+      headers: { Authorization: `Bearer ${TMDB_API_READ_ACCESS_TOKEN}`, accept: 'application/json' },
+      timeoutMs: 10000
+    }, 'TMDB title details');
+    if (!response.ok) throw new Error(`TMDB returned HTTP ${response.status}`);
+    const data = await response.json();
+    const genres = (Array.isArray(data.genres) ? data.genres : []).map(g => ({
+      id: Number(g.id),
+      name: String(g.name || '')
+    })).filter(g => g.id > 0 && g.name);
+    const seasons = mediaType === 'tv' ? filterReleasedSeasons(data.seasons) : [];
+    const payload = setCachedValue(cacheKey, {
+      tmdbId: String(data.id),
+      mediaType,
+      title: String(mediaType === 'movie' ? (data.title || data.original_title || 'Untitled') : (data.name || data.original_name || 'Untitled')),
+      tagline: String(data.tagline || ''),
+      overview: String(data.overview || ''),
+      year: String((mediaType === 'movie' ? data.release_date : data.first_air_date) || '').slice(0, 4),
+      releaseDate: String((mediaType === 'movie' ? data.release_date : data.first_air_date) || ''),
+      rating: Number.isFinite(Number(data.vote_average)) ? Number(Number(data.vote_average).toFixed(1)) : null,
+      voteCount: Number(data.vote_count || 0),
+      runtime: mediaType === 'movie'
+        ? (Number(data.runtime || 0) || null)
+        : (Array.isArray(data.episode_run_time) && Number(data.episode_run_time[0]) > 0 ? Number(data.episode_run_time[0]) : null),
+      status: String(data.status || ''),
+      genres,
+      genreIds: genres.map(g => g.id),
+      isAnime: isTmdbAnimeItem({ ...data, genre_ids: genres.map(g => g.id) }),
+      posterUrl: data.poster_path ? `https://image.tmdb.org/t/p/w342${data.poster_path}` : null,
+      backdropUrl: data.backdrop_path ? `https://image.tmdb.org/t/p/w1280${data.backdrop_path}` : null,
+      numberOfSeasons: mediaType === 'tv' ? seasons.filter(s => s.seasonNumber > 0).length : null,
+      numberOfEpisodes: mediaType === 'tv' ? seasons.reduce((sum, s) => sum + (s.seasonNumber > 0 ? s.episodeCount : 0), 0) : null,
+      seasons
+    }, 30 * 60 * 1000);
+    res.set('Cache-Control', 'public, max-age=600');
+    res.json(payload);
+  } catch (error) {
+    console.error('TMDB title details error:', error.message);
+    res.status(502).json({ error: 'Could not load title details from TMDB.' });
+  }
+});
+
+// Lightweight hybrid recommendation engine combining the current title and the hidden last-50 watch history.
+app.post('/api/recommendations', async (req, res) => {
+  if (!TMDB_API_READ_ACCESS_TOKEN) return res.json({ results: [] });
+  const current = req.body?.current && typeof req.body.current === 'object' ? req.body.current : {};
+  const history = Array.isArray(req.body?.history) ? req.body.history.slice(0, 50) : [];
+  const curTmdbId = /^\d{1,12}$/.test(String(current.tmdbId || '')) ? String(current.tmdbId) : '';
+  const curType = current.mediaType === 'tv' ? 'tv' : 'movie';
+  const curIsAnime = Boolean(current.isAnime);
+  const curGenreSet = new Set(
+    (Array.isArray(current.genreIds) ? current.genreIds : [])
+      .map(g => Number(g))
+      .filter(g => Number.isInteger(g) && g > 0)
+  );
+
+  // Build genre affinity weights from the last 50 watched titles using exponential recency decay.
+  const genreAffinity = new Map();
+  const watchedKeys = new Set();
+  if (curTmdbId) watchedKeys.add(`${curType}:${curTmdbId}`);
+  let animeHistoryCount = 0;
+  let movieHistoryCount = 0;
+  let tvHistoryCount = 0;
+  const historySeeds = [];
+
+  history.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const hType = entry.mediaType === 'tv' ? 'tv' : 'movie';
+    const hId = /^\d{1,12}$/.test(String(entry.tmdbId || '')) ? String(entry.tmdbId) : '';
+    if (hId) watchedKeys.add(`${hType}:${hId}`);
+    if (entry.isAnime) animeHistoryCount += 1;
+    if (hType === 'tv') tvHistoryCount += 1; else movieHistoryCount += 1;
+    const recencyWeight = Math.exp(-idx / 18) * (1 + Math.min(Math.max(0, (Number(entry.watchCount) || 1) - 1), 3) * 0.2);
+    const gids = Array.isArray(entry.genreIds) ? entry.genreIds : [];
+    gids.forEach(g => {
+      const gn = Number(g);
+      if (Number.isInteger(gn) && gn > 0) {
+        genreAffinity.set(gn, (genreAffinity.get(gn) || 0) + recencyWeight);
+      }
+    });
+    if (hId && `${hType}:${hId}` !== `${curType}:${curTmdbId}` && historySeeds.length < 2) {
+      historySeeds.push({ tmdbId: hId, mediaType: hType });
+    }
+  });
+
+  const topAffinityGenres = [...genreAffinity.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([g]) => g);
+
+  const cacheKey = `recs:${curType}:${curTmdbId || current.title || 'none'}:${topAffinityGenres.join(',')}:${historySeeds.map(s => s.tmdbId).join(',')}`;
+  const cached = getCachedValue(cacheKey);
+  if (cached) {
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.json(cached);
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const fetchTmdbList = async (url, label) => {
+    try {
+      const response = await fetchWithLogarithmicBackoff(url, {
+        headers: { Authorization: `Bearer ${TMDB_API_READ_ACCESS_TOKEN}`, accept: 'application/json' },
+        timeoutMs: 8000
+      }, label);
+      if (!response.ok) return [];
+      const data = await response.json();
+      return Array.isArray(data.results) ? data.results : [];
+    } catch (_) {
+      return [];
+    }
+  };
+
+  try {
+    const tasks = [];
+    if (curTmdbId) {
+      tasks.push(fetchTmdbList(`https://api.themoviedb.org/3/${curType}/${curTmdbId}/recommendations?language=en-US&page=1`, 'TMDB current recs').then(list => ({ kind: 'curRec', fallbackType: curType, list })));
+      tasks.push(fetchTmdbList(`https://api.themoviedb.org/3/${curType}/${curTmdbId}/similar?language=en-US&page=1`, 'TMDB current similar').then(list => ({ kind: 'curSim', fallbackType: curType, list })));
+    } else if (curIsAnime) {
+      tasks.push(fetchTmdbList(`https://api.themoviedb.org/3/discover/tv?with_genres=16&sort_by=popularity.desc&include_adult=false&language=en-US&page=1`, 'TMDB anime recs').then(list => ({ kind: 'curRec', fallbackType: 'tv', list })));
+    }
+    historySeeds.forEach(seed => {
+      tasks.push(fetchTmdbList(`https://api.themoviedb.org/3/${seed.mediaType}/${seed.tmdbId}/recommendations?language=en-US&page=1`, 'TMDB history recs').then(list => ({ kind: 'histRec', fallbackType: seed.mediaType, list })));
+    });
+    if (!curTmdbId && topAffinityGenres.length) {
+      const discType = tvHistoryCount > movieHistoryCount ? 'tv' : 'movie';
+      tasks.push(fetchTmdbList(`https://api.themoviedb.org/3/discover/${discType}?with_genres=${topAffinityGenres[0]}&sort_by=popularity.desc&include_adult=false&language=en-US&page=1`, 'TMDB affinity recs').then(list => ({ kind: 'histRec', fallbackType: discType, list })));
+    }
+
+    const batches = await Promise.all(tasks);
+    const candidates = new Map();
+    const animePref = history.length ? animeHistoryCount / history.length : 0;
+
+    for (const batch of batches) {
+      batch.list.forEach((raw, idx) => {
+        const mType = raw.media_type === 'tv' || raw.media_type === 'movie' ? raw.media_type : batch.fallbackType;
+        if (!raw.id || !['movie', 'tv'].includes(mType)) return;
+        const releaseDate = String((mType === 'movie' ? raw.release_date : raw.first_air_date) || '');
+        if (mType === 'movie' && releaseDate && releaseDate > today) return;
+        const key = `${mType}:${raw.id}`;
+        if (curTmdbId && key === `${curType}:${curTmdbId}`) return;
+
+        const gids = Array.isArray(raw.genre_ids) ? raw.genre_ids.map(Number).filter(n => n > 0) : [];
+        const isAnimeItem = isTmdbAnimeItem(raw);
+        let entry = candidates.get(key);
+        if (!entry) {
+          entry = {
+            item: {
+              tmdbId: String(raw.id),
+              mediaType: mType,
+              title: String(mType === 'movie' ? (raw.title || raw.original_title || 'Untitled') : (raw.name || raw.original_name || 'Untitled')),
+              year: releaseDate.slice(0, 4),
+              overview: String(raw.overview || ''),
+              posterUrl: raw.poster_path ? `https://image.tmdb.org/t/p/w185${raw.poster_path}` : null,
+              backdropUrl: raw.backdrop_path ? `https://image.tmdb.org/t/p/w1280${raw.backdrop_path}` : null,
+              rating: Number.isFinite(Number(raw.vote_average)) ? Number(Number(raw.vote_average).toFixed(1)) : null,
+              genreIds: gids,
+              isAnime: isAnimeItem
+            },
+            score: 0,
+            fromCurRec: false,
+            fromHistRec: false,
+            baseScored: false
+          };
+          candidates.set(key, entry);
+        }
+
+        const posDecay = Math.max(0.35, 1 - idx * 0.03);
+        if (batch.kind === 'curRec') {
+          entry.score += 4.5 * posDecay;
+          entry.fromCurRec = true;
+        } else if (batch.kind === 'curSim') {
+          entry.score += 3.0 * posDecay;
+          entry.fromCurRec = true;
+        } else if (batch.kind === 'histRec') {
+          entry.score += 2.2 * posDecay;
+          entry.fromHistRec = true;
+        }
+
+        if (!entry.baseScored) {
+          entry.baseScored = true;
+          // Boost matching genres with current title.
+          let curOverlap = 0;
+          gids.forEach(g => { if (curGenreSet.has(g)) curOverlap += 1; });
+          entry.score += Math.min(curOverlap, 3) * 1.1;
+
+          // Boost matching genres with secret last-50 history affinity.
+          let histScore = 0;
+          gids.forEach(g => { histScore += genreAffinity.get(g) || 0; });
+          entry.score += Math.min(histScore * 0.6, 3.2);
+
+          if (isAnimeItem && (curIsAnime || animePref >= 0.35)) entry.score += 1.0;
+          if (mType === curType) entry.score += 0.4;
+          entry.score += Math.min(Number(raw.vote_average || 0), 10) * 0.15;
+
+          // Gently demote already-watched items so fresh picks surface first.
+          if (watchedKeys.has(key)) entry.score -= 2.0;
+        }
+      });
+    }
+
+    const results = [...candidates.values()]
+      .filter(c => c.item.posterUrl || c.item.backdropUrl)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 18)
+      .map(c => ({
+        ...c.item,
+        reason: c.fromCurRec && c.fromHistRec
+          ? 'Matches your history'
+          : c.fromCurRec
+            ? 'Similar title'
+            : 'For you'
+      }));
+
+    const payload = setCachedValue(cacheKey, { results }, 15 * 60 * 1000);
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json(payload);
+  } catch (error) {
+    console.error('Recommendations error:', error.message);
+    res.json({ results: [] });
   }
 });
 

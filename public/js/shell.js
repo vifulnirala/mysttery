@@ -213,4 +213,85 @@
     clear: clearContinueWatching,
     sync: syncContinueWatching
   });
+
+  // Separate hidden last-50 watch history store used exclusively for local recommendations.
+  const SECRET_HISTORY_KEY = 'mystery-vault-secret-history-v1';
+  const SECRET_HISTORY_LIMIT = 50;
+  let secretHistoryCache = null;
+
+  function getSecretHistory() {
+    if (Array.isArray(secretHistoryCache)) return [...secretHistoryCache];
+    try {
+      const items = JSON.parse(localStorage.getItem(SECRET_HISTORY_KEY) || '[]');
+      secretHistoryCache = Array.isArray(items) ? items : [];
+    } catch (_) {
+      secretHistoryCache = [];
+    }
+    return [...secretHistoryCache];
+  }
+
+  function saveSecretHistory(items) {
+    const trimmed = (Array.isArray(items) ? items : []).slice(0, SECRET_HISTORY_LIMIT);
+    secretHistoryCache = trimmed;
+    try {
+      localStorage.setItem(SECRET_HISTORY_KEY, JSON.stringify(trimmed));
+    } catch (_) {}
+    if (window.mysteryVault?.saveSecretHistory) {
+      void window.mysteryVault.saveSecretHistory(trimmed).catch(() => {});
+    }
+    return [...trimmed];
+  }
+
+  function recordSecretHistory(entry) {
+    if (!entry || !entry.id) return getSecretHistory();
+    const list = getSecretHistory();
+    const existingIndex = list.findIndex(item => item.id === entry.id);
+    const previous = existingIndex >= 0 ? list[existingIndex] : null;
+    const genreIds = [...new Set([
+      ...(Array.isArray(entry.genreIds) ? entry.genreIds : []),
+      ...(Array.isArray(previous?.genreIds) ? previous.genreIds : [])
+    ].map(g => Number(g)).filter(g => Number.isInteger(g) && g > 0))].slice(0, 12);
+    const genres = [...new Set([
+      ...(Array.isArray(entry.genres) ? entry.genres : []),
+      ...(Array.isArray(previous?.genres) ? previous.genres : [])
+    ].map(g => String(g || '').trim()).filter(Boolean))].slice(0, 12);
+    const merged = {
+      id: String(entry.id),
+      tmdbId: String(entry.tmdbId || previous?.tmdbId || ''),
+      malId: String(entry.malId || previous?.malId || ''),
+      mediaType: (entry.mediaType || previous?.mediaType) === 'tv' ? 'tv' : 'movie',
+      title: String(entry.title || previous?.title || 'Untitled').slice(0, 300),
+      year: String(entry.year || previous?.year || '').slice(0, 20),
+      isAnime: Boolean(entry.isAnime || previous?.isAnime),
+      genreIds,
+      genres,
+      poster: hasRealImage(entry.poster) ? entry.poster : (hasRealImage(previous?.poster) ? previous.poster : ''),
+      backdropUrl: hasRealImage(entry.backdropUrl) ? entry.backdropUrl : (hasRealImage(previous?.backdropUrl) ? previous.backdropUrl : ''),
+      watchCount: previous ? Math.min(999, (Number(previous.watchCount) || 1) + 1) : 1,
+      watchedAt: Date.now()
+    };
+    if (existingIndex >= 0) list.splice(existingIndex, 1);
+    list.unshift(merged);
+    return saveSecretHistory(list);
+  }
+
+  async function syncSecretHistory() {
+    if (!window.mysteryVault?.getSecretHistory) return getSecretHistory();
+    try {
+      const stored = await window.mysteryVault.getSecretHistory();
+      const items = Array.isArray(stored) ? stored : getSecretHistory();
+      secretHistoryCache = items.slice(0, SECRET_HISTORY_LIMIT);
+      localStorage.setItem(SECRET_HISTORY_KEY, JSON.stringify(secretHistoryCache));
+      if (!Array.isArray(stored) && secretHistoryCache.length) {
+        void window.mysteryVault.saveSecretHistory(secretHistoryCache).catch(() => {});
+      }
+    } catch (_) {}
+    return getSecretHistory();
+  }
+
+  window.MysteryVaultSecretHistory = Object.freeze({
+    getAll: getSecretHistory,
+    record: recordSecretHistory,
+    sync: syncSecretHistory
+  });
 })();

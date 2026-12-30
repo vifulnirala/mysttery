@@ -258,6 +258,65 @@ ipcMain.handle('mystery-vault:continue-watching:set', (_event, items) => {
   return normalized;
 });
 
+const SECRET_HISTORY_PATH = () => path.join(app.getPath('userData'), 'watch-history-secret.json');
+const SECRET_HISTORY_LIMIT = 50;
+
+function readSecretHistory() {
+  try {
+    const items = JSON.parse(fs.readFileSync(SECRET_HISTORY_PATH(), 'utf8'));
+    return Array.isArray(items) ? items : [];
+  } catch (error) {
+    return error.code === 'ENOENT' ? null : [];
+  }
+}
+
+function normalizeSecretHistory(items) {
+  if (!Array.isArray(items)) throw new Error('Watch history must be an array.');
+  const seen = new Set();
+  const out = [];
+  const validImg = v => (/^https?:\/\//i.test(v) || /^data:image\/svg\+xml/i.test(v)) ? v.slice(0, 4000) : '';
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const id = String(item.id || '').slice(0, 240);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const genreIds = Array.isArray(item.genreIds)
+      ? [...new Set(item.genreIds.map(g => Number(g)).filter(g => Number.isInteger(g) && g > 0))].slice(0, 12)
+      : [];
+    const genres = Array.isArray(item.genres)
+      ? [...new Set(item.genres.map(g => String(g || '').trim().slice(0, 40)).filter(Boolean))].slice(0, 12)
+      : [];
+    out.push({
+      id,
+      tmdbId: String(item.tmdbId || '').slice(0, 40),
+      malId: String(item.malId || '').slice(0, 40),
+      mediaType: item.mediaType === 'tv' ? 'tv' : 'movie',
+      title: String(item.title || 'Untitled').slice(0, 300),
+      year: String(item.year || '').slice(0, 20),
+      isAnime: Boolean(item.isAnime),
+      genreIds,
+      genres,
+      poster: validImg(String(item.poster || '')),
+      backdropUrl: validImg(String(item.backdropUrl || '')),
+      watchCount: Number.isFinite(Number(item.watchCount)) ? Math.max(1, Math.min(999, Math.round(Number(item.watchCount)))) : 1,
+      watchedAt: Number.isFinite(Number(item.watchedAt)) ? Number(item.watchedAt) : Date.now()
+    });
+    if (out.length >= SECRET_HISTORY_LIMIT) break;
+  }
+  return out;
+}
+
+ipcMain.handle('mystery-vault:secret-history:get', () => readSecretHistory());
+ipcMain.handle('mystery-vault:secret-history:set', (_event, items) => {
+  const normalized = normalizeSecretHistory(items);
+  const filePath = SECRET_HISTORY_PATH();
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporaryPath = filePath + '.tmp';
+  fs.writeFileSync(temporaryPath, JSON.stringify(normalized, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temporaryPath, filePath);
+  return normalized;
+});
+
 ipcMain.handle('mystery-vault:torrent-cache:choose-directory', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose torrent cache drive/folder',
