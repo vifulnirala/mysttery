@@ -9,11 +9,14 @@ public sealed partial class TorrentIndexerService
     private static readonly string[] DefaultTrackers =
     {
         "udp://tracker.opentrackr.org:1337/announce",
+        "http://tracker.opentrackr.org:1337/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.torrent.eu.org:451/announce",
-        "udp://tracker.bittor.pw:1337/announce",
-        "udp://public.popcorn-tracker.org:6969/announce",
-        "udp://tracker.dler.org:6969/announce"
+        "udp://tracker.openbittorrent.com:6969/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://tracker.bittor.pw:1337/announce"
     };
 
     private static readonly string[] VideoExtensions = { ".mp4", ".mkv", ".webm", ".m4v", ".avi", ".mov" };

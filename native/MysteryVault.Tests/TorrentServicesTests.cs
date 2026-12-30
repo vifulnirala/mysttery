@@ -87,4 +87,25 @@ public sealed class TorrentServicesTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void TryParseRangeHeader_HandlesOpenExplicitAndSuffixRanges()
+    {
+        const long total = 1_000_000;
+
+        Assert.True(TorrentStreamService.TryParseRangeHeader("bytes=0-", total, out var s1, out var e1));
+        Assert.Equal(0, s1);
+        Assert.Equal(total - 1, e1);
+
+        Assert.True(TorrentStreamService.TryParseRangeHeader("bytes=100-500", total, out var s2, out var e2));
+        Assert.Equal(100, s2);
+        Assert.Equal(500, e2);
+
+        // Suffix range (last 65536 bytes — used by Windows Media Foundation for MP4 moov atom probes).
+        Assert.True(TorrentStreamService.TryParseRangeHeader("bytes=-65536", total, out var s3, out var e3));
+        Assert.Equal(total - 65536, s3);
+        Assert.Equal(total - 1, e3);
+
+        Assert.False(TorrentStreamService.TryParseRangeHeader(null, total, out _, out _));
+    }
 }
