@@ -1569,7 +1569,13 @@
       detailsPoster.src = baseItem.posterUrl || baseItem.poster || POSTER_FALLBACK;
       detailsPoster.onerror = () => { detailsPoster.onerror = null; detailsPoster.src = POSTER_FALLBACK; };
       const bg = baseItem.backdropUrl || baseItem.posterUrl || baseItem.poster || '';
-      detailsBackdrop.style.backgroundImage = bg ? `url("${bg.replace(/"/g, '%22')}")` : 'none';
+      if (bg) {
+        detailsBackdrop.src = bg;
+        detailsBackdrop.classList.remove('hidden');
+      } else {
+        detailsBackdrop.removeAttribute('src');
+        detailsBackdrop.classList.add('hidden');
+      }
       renderDetailsHeroMeta(baseItem);
       syncDetailsWatchlistButton(baseItem);
       detailsEpisodesSection.classList.add('hidden');
@@ -1651,7 +1657,8 @@
           detailsOverviewEl.textContent = detailsActiveItem.overview || 'No description available.';
           if (detailsActiveItem.posterUrl) detailsPoster.src = detailsActiveItem.posterUrl;
           if (detailsActiveItem.backdropUrl) {
-            detailsBackdrop.style.backgroundImage = `url("${detailsActiveItem.backdropUrl.replace(/"/g, '%22')}")`;
+            detailsBackdrop.src = detailsActiveItem.backdropUrl;
+            detailsBackdrop.classList.remove('hidden');
           }
           renderDetailsHeroMeta(detailsActiveItem);
           syncDetailsWatchlistButton(detailsActiveItem);
