@@ -1163,9 +1163,13 @@
     let detailsSeasons = [];
     let detailsBackStack = [];
     let detailsRequestRunId = 0;
+    const titleDetailsCache = new Map();
+    const seasonEpisodesCache = new Map();
+    const titleRecsCache = new Map();
 
     function closeDetailsPage() {
       detailsBackStack = [];
+      document.body.classList.remove('details-open');
       hideModal(detailsModal);
     }
 
@@ -1215,11 +1219,16 @@
       if (!detailsEpisodeList) return;
       detailsEpisodeList.innerHTML = '<div class="empty">Loading released episodes…</div>';
       try {
-        const response = await fetch(`/api/tv/${encodeURIComponent(item.tmdbId)}/seasons/${encodeURIComponent(seasonNumber)}/episodes`);
-        const data = await response.json();
-        if (runId !== detailsRequestRunId) return;
-        if (!response.ok) throw new Error(data.error || 'Could not load episodes.');
-        const episodes = Array.isArray(data.episodes) ? data.episodes : [];
+        const epCacheKey = `${item.tmdbId}:${seasonNumber}`;
+        let episodes = seasonEpisodesCache.get(epCacheKey);
+        if (!episodes) {
+          const response = await fetch(`/api/tv/${encodeURIComponent(item.tmdbId)}/seasons/${encodeURIComponent(seasonNumber)}/episodes`);
+          const data = await response.json();
+          if (runId !== detailsRequestRunId) return;
+          if (!response.ok) throw new Error(data.error || 'Could not load episodes.');
+          episodes = Array.isArray(data.episodes) ? data.episodes : [];
+          seasonEpisodesCache.set(epCacheKey, episodes);
+        }
         if (!episodes.length) {
           detailsEpisodeList.innerHTML = '<div class="empty">No released episodes yet for this season.</div>';
           populateDetailsEpisodeSelect([], 1);
@@ -1248,6 +1257,7 @@
           still.src = ep.stillUrl || item.backdropUrl || item.posterUrl || POSTER_FALLBACK;
           still.alt = '';
           still.loading = 'lazy';
+          still.decoding = 'async';
           still.onerror = () => { still.onerror = null; still.src = item.backdropUrl || POSTER_FALLBACK; };
 
           const copy = document.createElement('div');
@@ -1429,24 +1439,29 @@
       detailsRecsSection.classList.add('hidden');
       try {
         const history = window.MysteryVaultSecretHistory ? window.MysteryVaultSecretHistory.getAll() : [];
-        const response = await fetch('/api/recommendations', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            current: {
-              tmdbId: item.tmdbId || '',
-              malId: item.malId || '',
-              mediaType: item.mediaType === 'tv' ? 'tv' : 'movie',
-              title: item.title || '',
-              genreIds: Array.isArray(item.genreIds) ? item.genreIds : [],
-              isAnime: Boolean(item.isAnime)
-            },
-            history
-          })
-        });
-        const data = await response.json();
-        if (runId !== detailsRequestRunId) return;
-        const recs = Array.isArray(data.results) ? data.results : [];
+        const recCacheKey = `${item.mediaType || 'movie'}:${item.tmdbId || item.malId || item.title}:${history[0]?.id || ''}:${history.length}`;
+        let recs = titleRecsCache.get(recCacheKey);
+        if (!recs) {
+          const response = await fetch('/api/recommendations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              current: {
+                tmdbId: item.tmdbId || '',
+                malId: item.malId || '',
+                mediaType: item.mediaType === 'tv' ? 'tv' : 'movie',
+                title: item.title || '',
+                genreIds: Array.isArray(item.genreIds) ? item.genreIds : [],
+                isAnime: Boolean(item.isAnime)
+              },
+              history
+            })
+          });
+          const data = await response.json();
+          if (runId !== detailsRequestRunId) return;
+          recs = Array.isArray(data.results) ? data.results : [];
+          if (recs.length) titleRecsCache.set(recCacheKey, recs);
+        }
         if (!recs.length) return;
         const frag = document.createDocumentFragment();
         recs.forEach(rec => {
@@ -1458,6 +1473,7 @@
           img.src = rec.posterUrl || rec.backdropUrl || POSTER_FALLBACK;
           img.alt = '';
           img.loading = 'lazy';
+          img.decoding = 'async';
           img.onerror = () => { img.onerror = null; img.src = POSTER_FALLBACK; };
           const info = document.createElement('div');
           info.className = 'details-rec-info';
@@ -1549,6 +1565,7 @@
       detailsTaglineEl.classList.add('hidden');
       detailsTaglineEl.textContent = '';
       detailsOverviewEl.textContent = baseItem.overview || 'Loading details…';
+      detailsPoster.decoding = 'async';
       detailsPoster.src = baseItem.posterUrl || baseItem.poster || POSTER_FALLBACK;
       detailsPoster.onerror = () => { detailsPoster.onerror = null; detailsPoster.src = POSTER_FALLBACK; };
       const bg = baseItem.backdropUrl || baseItem.posterUrl || baseItem.poster || '';
@@ -1559,6 +1576,7 @@
       detailsEpisodeList.replaceChildren();
       detailsRecsSection.classList.add('hidden');
       detailsRecsGrid.replaceChildren();
+      document.body.classList.add('details-open');
       showModal(detailsModal);
       if (detailsScroll) detailsScroll.scrollTop = 0;
 
@@ -1613,9 +1631,16 @@
       // TMDB Movie / TV path
       if (!baseItem.tmdbId) return;
       try {
-        const resp = await fetch(`/api/title-details/${encodeURIComponent(baseItem.mediaType)}/${encodeURIComponent(baseItem.tmdbId)}`);
-        if (resp.ok) {
-          const full = await resp.json();
+        const detailsKey = `${baseItem.mediaType}:${baseItem.tmdbId}`;
+        let full = titleDetailsCache.get(detailsKey);
+        if (!full) {
+          const resp = await fetch(`/api/title-details/${encodeURIComponent(baseItem.mediaType)}/${encodeURIComponent(baseItem.tmdbId)}`);
+          if (resp.ok) {
+            full = await resp.json();
+            titleDetailsCache.set(detailsKey, full);
+          }
+        }
+        if (full) {
           if (runId !== detailsRequestRunId) return;
           detailsActiveItem = { ...baseItem, ...full };
           detailsTitleEl.textContent = detailsActiveItem.title || baseItem.title;
@@ -1660,7 +1685,7 @@
       } catch (_) {}
 
       if (runId !== detailsRequestRunId) return;
-      void loadDetailsRecommendations(detailsActiveItem, runId);
+      setTimeout(() => { if (runId === detailsRequestRunId) void loadDetailsRecommendations(detailsActiveItem, runId); }, 60);
     }
 
     function handleCardActivation(event) {

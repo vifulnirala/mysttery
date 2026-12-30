@@ -1857,7 +1857,7 @@ app.get('/api/title-details/:mediaType/:id', async (req, res) => {
       genreIds: genres.map(g => g.id),
       isAnime: isTmdbAnimeItem({ ...data, genre_ids: genres.map(g => g.id) }),
       posterUrl: data.poster_path ? `https://image.tmdb.org/t/p/w342${data.poster_path}` : null,
-      backdropUrl: data.backdrop_path ? `https://image.tmdb.org/t/p/w1280${data.backdrop_path}` : null,
+      backdropUrl: data.backdrop_path ? `https://image.tmdb.org/t/p/w780${data.backdrop_path}` : null,
       numberOfSeasons: mediaType === 'tv' ? seasons.filter(s => s.seasonNumber > 0).length : null,
       numberOfEpisodes: mediaType === 'tv' ? seasons.reduce((sum, s) => sum + (s.seasonNumber > 0 ? s.episodeCount : 0), 0) : null,
       seasons

@@ -139,7 +139,7 @@
   function startSpotlightAutoplay() {
     if (spotlightTimer || !spotlightBanner) return;
     spotlightTimer = setInterval(() => {
-      if (spotlightPaused || !document.hasFocus() || document.visibilityState !== 'visible') return;
+      if (spotlightPaused || !document.hasFocus() || document.visibilityState !== 'visible' || document.body.classList.contains('details-open') || document.querySelector('.modal.open')) return;
       showSpotlightSlide(activeSlideIndex + 1);
     }, 7500);
   }
