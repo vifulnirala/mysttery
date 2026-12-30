@@ -26,6 +26,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Setup MSBuild (Visual Studio for WinUI 3 PRI packaging)
+        uses: microsoft/setup-msbuild@v2
+
       - name: Setup Node.js (verify existing JS app remains intact)
         uses: actions/setup-node@v4
         with:
@@ -38,7 +41,17 @@ jobs:
         run: dotnet test native/MysteryVault.Tests/MysteryVault.Tests.csproj --configuration Release --verbosity normal
 
       - name: Publish MysteryVault.WinUI (win-x64 ReadyToRun)
-        run: dotnet publish native/MysteryVault.WinUI/MysteryVault.WinUI.csproj -c Release -r win-x64 -p:Platform=x64 -o native/publish/win-x64
+        run: >
+          msbuild native/MysteryVault.WinUI/MysteryVault.WinUI.csproj
+          /restore
+          /t:Publish
+          /p:Configuration=Release
+          /p:Platform=x64
+          /p:RuntimeIdentifier=win-x64
+          /p:PublishDir=..\..\native\publish\win-x64\
+          /p:SelfContained=true
+          /p:PublishReadyToRun=true
+          /m
 
       - name: Prepare runtime.env for native app
         env:
