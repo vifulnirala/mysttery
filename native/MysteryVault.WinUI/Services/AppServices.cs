@@ -14,6 +14,8 @@ public sealed class AppServices
     public RecommendationEngine Recommendations { get; }
     public AdBlockEngine AdBlock { get; }
     public WebViewAdBlockService WebViewAdBlock { get; }
+    public TorrentIndexerService TorrentIndexer { get; }
+    public TorrentStreamService TorrentStream { get; }
 
     public AppServices()
     {
@@ -42,5 +44,9 @@ public sealed class AppServices
         Recommendations = new RecommendationEngine(Tmdb);
         AdBlock = new AdBlockEngine(Http, userDataDir);
         WebViewAdBlock = new WebViewAdBlockService(AdBlock);
+        TorrentIndexer = new TorrentIndexerService(Http);
+
+        var initialSettings = Store.GetSettingsAsync().GetAwaiter().GetResult();
+        TorrentStream = new TorrentStreamService(initialSettings.TorrentCacheDirectory);
     }
 }

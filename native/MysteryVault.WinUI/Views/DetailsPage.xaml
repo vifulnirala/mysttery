@@ -102,6 +102,11 @@
                                 Style="{StaticResource AccentButtonStyle}"
                                 Click="PlayButton_Click" />
                             <Button
+                                x:Name="FindTorrentsButton"
+                                Content="Find Torrents"
+                                VerticalAlignment="Bottom"
+                                Click="FindTorrentsButton_Click" />
+                            <Button
                                 x:Name="WatchlistButton"
                                 Content="+ Watchlist"
                                 VerticalAlignment="Bottom"

@@ -6,4 +6,8 @@
     <RootNamespace>MysteryVault.Core</RootNamespace>
     <AssemblyName>MysteryVault.Core</AssemblyName>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MonoTorrent" Version="3.0.2" />
+  </ItemGroup>
 </Project>

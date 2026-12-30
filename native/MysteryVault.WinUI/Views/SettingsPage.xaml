@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="28,36,28,36" Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
+        <StackPanel Padding="28,36,28,36" Spacing="24" MaxWidth="720" HorizontalAlignment="Left">
             <TextBlock Text="Settings" FontSize="26" FontWeight="Bold" />
 
             <StackPanel Spacing="8">
@@ -19,6 +19,17 @@
                 <TextBlock x:Name="AdBlockStatsText" Opacity="0.75" />
                 <Button x:Name="VerifyDnsButton" Content="Verify DNS" Click="VerifyDnsButton_Click" />
                 <TextBlock x:Name="VerifyDnsResultText" TextWrapping="Wrap" Opacity="0.85" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Torrent Cache (MonoTorrent)" FontWeight="SemiBold" />
+                <TextBlock x:Name="TorrentCachePathText" TextWrapping="Wrap" Opacity="0.8" />
+                <TextBlock x:Name="TorrentCacheStatsText" Opacity="0.75" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button x:Name="ChangeCacheFolderButton" Content="Change Folder" Click="ChangeCacheFolderButton_Click" />
+                    <Button x:Name="ClearCacheButton" Content="Clear Cache" Click="ClearCacheButton_Click" />
+                </StackPanel>
+                <TextBlock x:Name="TorrentCacheStatusText" TextWrapping="Wrap" Opacity="0.85" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>

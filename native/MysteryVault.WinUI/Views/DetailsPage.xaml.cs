@@ -87,9 +87,9 @@ public sealed partial class DetailsPage : Page
                 RelatedSection.Visibility = Visibility.Visible;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep details page responsive if metadata fetch fails.
+            App.WriteCrashLog("DetailsPage.OnNavigatedTo", ex);
         }
     }
 
@@ -105,9 +105,9 @@ public sealed partial class DetailsPage : Page
             if (episodes.Count > 0)
                 EpisodeCombo.SelectedIndex = 0;
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore transient episode fetch errors.
+            App.WriteCrashLog("DetailsPage.SeasonCombo_SelectionChanged", ex);
         }
     }
 
@@ -125,7 +125,6 @@ public sealed partial class DetailsPage : Page
                 : (EpisodeCombo.SelectedItem as EpisodeInfo)?.EpisodeNumber ?? 1;
             var subOrDub = (AnimeTrackCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "sub";
 
-            // Record into hidden last-50 watch history for recommendations.
             await App.Services.Store.RecordSecretWatchAsync(new SecretWatchHistoryEntry
             {
                 TmdbId = _currentItem.TmdbId,
@@ -135,7 +134,6 @@ public sealed partial class DetailsPage : Page
                 IsAnime = _details?.IsAnime ?? _currentItem.IsAnime
             });
 
-            // Record into Continue Watching.
             var cw = await App.Services.Store.GetContinueWatchingAsync();
             cw.RemoveAll(x => x.TmdbId == _currentItem.TmdbId && x.MediaType == _currentItem.MediaType);
             cw.Insert(0, new ContinueWatchingEntry
@@ -155,10 +153,21 @@ public sealed partial class DetailsPage : Page
 
             App.MainAppWindow?.NavigateToPlayer(new PlayerLaunchRequest(_currentItem, selectedProvider.Id, seasonNum, episodeNum, subOrDub));
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep UI responsive on playback launch errors.
+            App.WriteCrashLog("DetailsPage.PlayButton_Click", ex);
         }
+    }
+
+    private void FindTorrentsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentItem is null)
+            return;
+
+        var title = _details?.Title ?? _currentItem.Title;
+        var year = _details?.Year ?? _currentItem.Year;
+        var query = string.IsNullOrWhiteSpace(year) ? title : $"{title} {year}";
+        App.MainAppWindow?.NavigateToTorrents(query);
     }
 
     private async void WatchlistButton_Click(object sender, RoutedEventArgs e)
@@ -193,9 +202,9 @@ public sealed partial class DetailsPage : Page
                 WatchlistButton.Content = "In Watchlist";
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep UI responsive on storage errors.
+            App.WriteCrashLog("DetailsPage.WatchlistButton_Click", ex);
         }
     }
 

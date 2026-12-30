@@ -18,6 +18,7 @@
             SelectionChanged="RootNav_SelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Home" Tag="home" Icon="Home" />
+                <NavigationViewItem Content="Torrents" Tag="torrents" Icon="Download" />
                 <NavigationViewItem Content="Watchlist" Tag="watchlist" Icon="OutlineStar" />
                 <NavigationViewItem Content="Continue Watching" Tag="continue" Icon="Play" />
             </NavigationView.MenuItems>

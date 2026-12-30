@@ -49,6 +49,32 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    public void NavigateToTorrents(string? initialQuery = null)
+    {
+        try
+        {
+            ContentFrame.Navigate(typeof(TorrentsPage), initialQuery ?? string.Empty);
+        }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog("NavigateToTorrents", ex);
+            ShowErrorBanner($"Could not open torrents: {ex.Message}");
+        }
+    }
+
+    public void NavigateToTorrentPlayer(TorrentPlayerLaunchRequest request)
+    {
+        try
+        {
+            ContentFrame.Navigate(typeof(TorrentPlayerPage), request);
+        }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog("NavigateToTorrentPlayer", ex);
+            ShowErrorBanner($"Could not open torrent player: {ex.Message}");
+        }
+    }
+
     public void GoBack()
     {
         if (ContentFrame.CanGoBack)
@@ -74,6 +100,9 @@ public sealed partial class MainWindow : Window
                     case "home":
                         ContentFrame.Navigate(typeof(HomePage));
                         break;
+                    case "torrents":
+                        ContentFrame.Navigate(typeof(TorrentsPage), string.Empty);
+                        break;
                     case "watchlist":
                         ContentFrame.Navigate(typeof(WatchlistPage), "watchlist");
                         break;
@@ -97,3 +126,8 @@ public sealed record PlayerLaunchRequest(
     int Season = 1,
     int Episode = 1,
     string SubOrDub = "sub");
+
+public sealed record TorrentPlayerLaunchRequest(
+    string Title,
+    string MagnetUri,
+    int? PreferredFileIndex = null);
