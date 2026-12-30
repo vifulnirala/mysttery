@@ -3,21 +3,33 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using MysteryVault.Core.Models;
+using MysteryVault.Core.Services;
 using Windows.System;
 
 namespace MysteryVault.WinUI.Views;
 
 public sealed partial class HomePage : Page
 {
+    private bool _isReady;
+
     public HomePage()
     {
         InitializeComponent();
+        _isReady = true;
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        await LoadHomeShelvesAsync();
+        try
+        {
+            await LoadHomeShelvesAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusBanner.Text = $"Could not load home feed: {ex.Message}";
+            StatusBanner.Visibility = Visibility.Visible;
+        }
     }
 
     private async Task LoadHomeShelvesAsync()
@@ -53,30 +65,97 @@ public sealed partial class HomePage : Page
 
     private async void SearchButton_Click(object sender, RoutedEventArgs e)
     {
-        await RunSearchAsync();
+        await RunSearchOrFilterAsync();
     }
 
     private async void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)
         {
-            await RunSearchAsync();
+            await RunSearchOrFilterAsync();
         }
     }
 
-    private async Task RunSearchAsync()
+    private async void Filter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var query = SearchBox.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            SearchResultsSection.Visibility = Visibility.Collapsed;
+        if (!_isReady)
             return;
-        }
 
-        var filter = (MediaTypeFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
-        var results = await App.Services.Tmdb.SearchAsync(query, filter);
-        SearchResultsRepeater.ItemsSource = results;
-        SearchResultsSection.Visibility = results.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        await RunSearchOrFilterAsync();
+    }
+
+    private void ClearFiltersButton_Click(object sender, RoutedEventArgs e)
+    {
+        _isReady = false;
+        SearchBox.Text = string.Empty;
+        MediaTypeFilter.SelectedIndex = 0;
+        GenreFilter.SelectedIndex = 0;
+        TimeRangeFilter.SelectedIndex = 0;
+        _isReady = true;
+
+        SearchResultsSection.Visibility = Visibility.Collapsed;
+        StatusBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task RunSearchOrFilterAsync()
+    {
+        try
+        {
+            var query = SearchBox.Text?.Trim() ?? string.Empty;
+            var typeTag = (MediaTypeFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
+            var genreTag = (GenreFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
+            var timeTag = (TimeRangeFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
+
+            var hasActiveFilter = typeTag != "all" || genreTag != "all" || timeTag != "all";
+            if (string.IsNullOrWhiteSpace(query) && !hasActiveFilter)
+            {
+                SearchResultsSection.Visibility = Visibility.Collapsed;
+                StatusBanner.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            IReadOnlyList<MediaItem> rawResults;
+            if (typeTag == "anime")
+            {
+                rawResults = !string.IsNullOrWhiteSpace(query)
+                    ? await App.Services.AnimeSearch.SearchAsync(query)
+                    : await App.Services.Tmdb.DiscoverAsync("tv", genreId: 16);
+            }
+            else if (!string.IsNullOrWhiteSpace(query))
+            {
+                rawResults = await App.Services.Tmdb.SearchAsync(query, typeTag);
+            }
+            else
+            {
+                var discoverType = typeTag == "tv" ? "tv" : "movie";
+                var genreId = SearchFilterEngine.GetPrimaryDiscoverGenreId(genreTag, discoverType);
+                rawResults = await App.Services.Tmdb.DiscoverAsync(discoverType, genreId);
+            }
+
+            var criteria = new SearchFilterCriteria(typeTag, genreTag, timeTag);
+            var filtered = SearchFilterEngine.Apply(rawResults, criteria);
+
+            SearchResultsRepeater.ItemsSource = filtered;
+            SearchResultsHeader.Text = string.IsNullOrWhiteSpace(query)
+                ? $"Filtered Results ({filtered.Count})"
+                : $"Search Results for \"{query}\" ({filtered.Count})";
+            SearchResultsSection.Visibility = filtered.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (filtered.Count == 0)
+            {
+                StatusBanner.Text = "No titles matched the current search and filter criteria.";
+                StatusBanner.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                StatusBanner.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusBanner.Text = $"Search failed: {ex.Message}";
+            StatusBanner.Visibility = Visibility.Visible;
+        }
     }
 
     private void MediaCard_Click(object sender, RoutedEventArgs e)

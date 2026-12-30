@@ -48,7 +48,7 @@ public sealed partial class MainWindow : Window
                     ContentFrame.Navigate(typeof(HomePage));
                     break;
                 case "watchlist":
-                    ContentFrame.Navigate(typeof(WatchlistPage));
+                    ContentFrame.Navigate(typeof(WatchlistPage), "watchlist");
                     break;
                 case "continue":
                     ContentFrame.Navigate(typeof(WatchlistPage), "continue");
@@ -62,4 +62,5 @@ public sealed record PlayerLaunchRequest(
     MediaItem Item,
     string ServerId,
     int Season = 1,
-    int Episode = 1);
+    int Episode = 1,
+    string SubOrDub = "sub");

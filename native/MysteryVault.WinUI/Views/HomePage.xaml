@@ -26,37 +26,87 @@
     </Page.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="28,36,28,36" Spacing="24">
-            <!-- Header & Search Controls -->
-            <Grid ColumnSpacing="12">
+        <StackPanel Padding="28,36,28,36" Spacing="20">
+            <!-- Search Bar -->
+            <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="150" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <TextBox
                     x:Name="SearchBox"
                     Grid.Column="0"
-                    PlaceholderText="Search movies and TV shows..."
+                    PlaceholderText="Search movies, TV shows, or anime..."
                     KeyDown="SearchBox_KeyDown" />
 
-                <ComboBox
-                    x:Name="MediaTypeFilter"
-                    Grid.Column="1"
-                    SelectedIndex="0"
-                    HorizontalAlignment="Stretch">
-                    <ComboBoxItem Content="All Types" Tag="all" />
-                    <ComboBoxItem Content="Movies" Tag="movie" />
-                    <ComboBoxItem Content="TV Shows" Tag="tv" />
-                </ComboBox>
-
                 <Button
-                    Grid.Column="2"
+                    Grid.Column="1"
                     Content="Search"
                     Style="{StaticResource AccentButtonStyle}"
                     Click="SearchButton_Click" />
             </Grid>
+
+            <!-- Search Filters Row (Type, Genre, Release Time, Clear) -->
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <ComboBox
+                    x:Name="MediaTypeFilter"
+                    Header="Type"
+                    Width="150"
+                    SelectedIndex="0"
+                    SelectionChanged="Filter_SelectionChanged">
+                    <ComboBoxItem Content="All types" Tag="all" />
+                    <ComboBoxItem Content="Movies" Tag="movie" />
+                    <ComboBoxItem Content="TV Shows" Tag="tv" />
+                    <ComboBoxItem Content="Anime" Tag="anime" />
+                </ComboBox>
+
+                <ComboBox
+                    x:Name="GenreFilter"
+                    Header="Genre"
+                    Width="170"
+                    SelectedIndex="0"
+                    SelectionChanged="Filter_SelectionChanged">
+                    <ComboBoxItem Content="All genres" Tag="all" />
+                    <ComboBoxItem Content="Action" Tag="action" />
+                    <ComboBoxItem Content="Adventure" Tag="adventure" />
+                    <ComboBoxItem Content="Animation" Tag="animation" />
+                    <ComboBoxItem Content="Comedy" Tag="comedy" />
+                    <ComboBoxItem Content="Crime" Tag="crime" />
+                    <ComboBoxItem Content="Documentary" Tag="documentary" />
+                    <ComboBoxItem Content="Drama" Tag="drama" />
+                    <ComboBoxItem Content="Family" Tag="family" />
+                    <ComboBoxItem Content="Fantasy" Tag="fantasy" />
+                    <ComboBoxItem Content="Horror" Tag="horror" />
+                    <ComboBoxItem Content="Mystery" Tag="mystery" />
+                    <ComboBoxItem Content="Romance" Tag="romance" />
+                    <ComboBoxItem Content="Sci-Fi" Tag="sci-fi" />
+                    <ComboBoxItem Content="Thriller" Tag="thriller" />
+                </ComboBox>
+
+                <ComboBox
+                    x:Name="TimeRangeFilter"
+                    Header="Release time"
+                    Width="160"
+                    SelectedIndex="0"
+                    SelectionChanged="Filter_SelectionChanged">
+                    <ComboBoxItem Content="Any time" Tag="all" />
+                    <ComboBoxItem Content="This year" Tag="this-year" />
+                    <ComboBoxItem Content="Last 2 years" Tag="last-2" />
+                    <ComboBoxItem Content="Last 5 years" Tag="last-5" />
+                    <ComboBoxItem Content="2020s" Tag="2020s" />
+                    <ComboBoxItem Content="2010s" Tag="2010s" />
+                    <ComboBoxItem Content="2000s" Tag="2000s" />
+                    <ComboBoxItem Content="1990s" Tag="1990s" />
+                    <ComboBoxItem Content="Before 1990" Tag="classic" />
+                </ComboBox>
+
+                <Button
+                    x:Name="ClearFiltersButton"
+                    Content="Clear"
+                    VerticalAlignment="Bottom"
+                    Click="ClearFiltersButton_Click" />
+            </StackPanel>
 
             <TextBlock
                 x:Name="StatusBanner"
@@ -64,9 +114,9 @@
                 Foreground="{ThemeResource SystemFillColorCautionBrush}"
                 TextWrapping="Wrap" />
 
-            <!-- Search Results Shelf -->
+            <!-- Search / Filtered Results Shelf -->
             <StackPanel x:Name="SearchResultsSection" Visibility="Collapsed" Spacing="10">
-                <TextBlock Text="Search Results" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock x:Name="SearchResultsHeader" Text="Search Results" FontSize="20" FontWeight="SemiBold" />
                 <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
                     <ItemsRepeater x:Name="SearchResultsRepeater" ItemTemplate="{StaticResource PosterCardTemplate}">
                         <ItemsRepeater.Layout>

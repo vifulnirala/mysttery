@@ -5,35 +5,59 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:MysteryVault.Core.Models">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="28,36,28,36" Spacing="18">
-            <TextBlock x:Name="HeaderText" Text="Watchlist" FontSize="26" FontWeight="Bold" />
-            <TextBlock x:Name="EmptyStateText" Text="Nothing saved yet." Opacity="0.7" Visibility="Collapsed" />
+    <Grid Padding="28,36,28,24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-            <ItemsRepeater x:Name="ItemsList">
-                <ItemsRepeater.Layout>
-                    <UniformGridLayout MinItemWidth="156" MinItemHeight="264" MinRowSpacing="16" MinColumnSpacing="14" />
-                </ItemsRepeater.Layout>
-                <ItemsRepeater.ItemTemplate>
-                    <DataTemplate x:DataType="models:MediaItem">
-                        <Button
-                            Width="156"
-                            Padding="0"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Click="ItemCard_Click"
-                            Tag="{x:Bind}">
-                            <StackPanel Spacing="6">
-                                <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Height="220" Width="156">
-                                    <Image Source="{x:Bind PosterUrl}" Stretch="UniformToFill" />
-                                </Border>
-                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                <TextBlock Text="{x:Bind Year}" FontSize="12" Opacity="0.7" />
-                            </StackPanel>
-                        </Button>
-                    </DataTemplate>
-                </ItemsRepeater.ItemTemplate>
-            </ItemsRepeater>
-        </StackPanel>
-    </ScrollViewer>
+        <TextBlock x:Name="HeaderText" Grid.Row="0" Text="Watchlist" FontSize="26" FontWeight="Bold" />
+        <TextBlock x:Name="EmptyStateText" Grid.Row="1" Text="Nothing saved yet." Opacity="0.7" Visibility="Collapsed" />
+
+        <GridView
+            x:Name="ItemsGrid"
+            Grid.Row="2"
+            SelectionMode="None"
+            IsItemClickEnabled="True"
+            ItemClick="ItemsGrid_ItemClick">
+            <GridView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="172" ItemHeight="296" />
+                </ItemsPanelTemplate>
+            </GridView.ItemsPanel>
+            <GridView.ItemTemplate>
+                <DataTemplate x:DataType="models:MediaItem">
+                    <Grid Width="156" Padding="4" RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="216" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <Image Source="{x:Bind PosterUrl}" Stretch="UniformToFill" />
+                        </Border>
+
+                        <TextBlock Grid.Row="1" Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{x:Bind Year}" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+                            <Button
+                                Grid.Column="1"
+                                Content="Remove"
+                                FontSize="11"
+                                Padding="6,2"
+                                Click="RemoveItem_Click"
+                                Tag="{x:Bind}" />
+                        </Grid>
+                    </Grid>
+                </DataTemplate>
+            </GridView.ItemTemplate>
+        </GridView>
+    </Grid>
 </Page>

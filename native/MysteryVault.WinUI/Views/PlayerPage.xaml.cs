@@ -19,22 +19,33 @@ public sealed partial class PlayerPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.Parameter is not PlayerLaunchRequest request)
-            return;
+        try
+        {
+            if (e.Parameter is not PlayerLaunchRequest request)
+                return;
 
-        _request = request;
-        NowPlayingText.Text = request.Item.MediaType == "tv"
-            ? $"{request.Item.Title} — S{request.Season}E{request.Episode}"
-            : request.Item.Title;
+            _request = request;
+            NowPlayingText.Text = request.Item.MediaType switch
+            {
+                "tv" => $"{request.Item.Title} — S{request.Season}E{request.Episode}",
+                "anime" => $"{request.Item.Title} — Ep {request.Episode} ({request.SubOrDub.ToUpperInvariant()})",
+                _ => request.Item.Title
+            };
 
-        _suppressServerSwitch = true;
-        var idx = App.Services.EmbedServers.Providers
-            .Select((p, i) => (p, i))
-            .FirstOrDefault(x => string.Equals(x.p.Id, request.ServerId, StringComparison.OrdinalIgnoreCase)).i;
-        ServerSwitchCombo.SelectedIndex = idx;
-        _suppressServerSwitch = false;
+            var effectiveServerId = request.Item.MediaType == "anime" ? "vidlink" : request.ServerId;
+            _suppressServerSwitch = true;
+            var idx = App.Services.EmbedServers.Providers
+                .Select((p, i) => (p, i))
+                .FirstOrDefault(x => string.Equals(x.p.Id, effectiveServerId, StringComparison.OrdinalIgnoreCase)).i;
+            ServerSwitchCombo.SelectedIndex = idx;
+            _suppressServerSwitch = false;
 
-        await LoadStreamAsync(request.ServerId);
+            await LoadStreamAsync(effectiveServerId);
+        }
+        catch
+        {
+            // Prevent unhandled async void exceptions during player launch.
+        }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -62,18 +73,26 @@ public sealed partial class PlayerPage : Page
             _request.Item.MediaType,
             _request.Item.TmdbId,
             _request.Season,
-            _request.Episode);
+            _request.Episode,
+            _request.SubOrDub);
 
         _webView.CoreWebView2?.Navigate(resolved.EffectiveUrl);
     }
 
     private async void ServerSwitchCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressServerSwitch || _request is null || ServerSwitchCombo.SelectedIndex < 0)
-            return;
+        try
+        {
+            if (_suppressServerSwitch || _request is null || ServerSwitchCombo.SelectedIndex < 0)
+                return;
 
-        var provider = App.Services.EmbedServers.Providers[ServerSwitchCombo.SelectedIndex];
-        await LoadStreamAsync(provider.Id);
+            var provider = App.Services.EmbedServers.Providers[ServerSwitchCombo.SelectedIndex];
+            await LoadStreamAsync(provider.Id);
+        }
+        catch
+        {
+            // Keep UI responsive on server switch failure.
+        }
     }
 
     private void BackButton_Click(object sender, RoutedEventArgs e)

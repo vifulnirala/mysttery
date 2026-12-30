@@ -43,7 +43,7 @@
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel Padding="28,8,28,36" Spacing="24">
-                <!-- Hero Backdrop & Metadata -->
+                <!-- Hero Poster & Metadata -->
                 <Grid ColumnSpacing="24">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="220" />
@@ -70,6 +70,26 @@
                                 x:Name="EpisodeCombo"
                                 Header="Episode"
                                 Width="280" />
+                        </StackPanel>
+
+                        <!-- Anime Episode & Sub/Dub Selectors -->
+                        <StackPanel x:Name="AnimeSelectorsPanel" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
+                            <NumberBox
+                                x:Name="AnimeEpisodeBox"
+                                Header="Episode"
+                                Value="1"
+                                Minimum="1"
+                                Maximum="2000"
+                                SpinButtonPlacementMode="Compact"
+                                Width="140" />
+                            <ComboBox
+                                x:Name="AnimeTrackCombo"
+                                Header="Audio"
+                                Width="140"
+                                SelectedIndex="0">
+                                <ComboBoxItem Content="Sub" Tag="sub" />
+                                <ComboBoxItem Content="Dub" Tag="dub" />
+                            </ComboBox>
                         </StackPanel>
 
                         <!-- Server Picker & Actions -->
