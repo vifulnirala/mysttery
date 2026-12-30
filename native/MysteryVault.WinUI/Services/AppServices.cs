@@ -46,7 +46,7 @@ public sealed class AppServices
         WebViewAdBlock = new WebViewAdBlockService(AdBlock);
         TorrentIndexer = new TorrentIndexerService(Http);
 
-        var initialSettings = Store.GetSettingsAsync().GetAwaiter().GetResult();
+        var initialSettings = Store.GetSettingsSync();
         TorrentStream = new TorrentStreamService(initialSettings.TorrentCacheDirectory);
     }
 }

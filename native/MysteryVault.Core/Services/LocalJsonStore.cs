@@ -30,7 +30,7 @@ public sealed class LocalJsonStore
 
     public async Task<List<WatchlistEntry>> GetWatchlistAsync(CancellationToken ct = default)
     {
-        await _lock.WaitAsync(ct);
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             return await ReadTolerantWatchlistUnsafeAsync(WatchlistPath, ct);
@@ -46,7 +46,7 @@ public sealed class LocalJsonStore
 
     public async Task<List<ContinueWatchingEntry>> GetContinueWatchingAsync(CancellationToken ct = default)
     {
-        await _lock.WaitAsync(ct);
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             return await ReadTolerantContinueWatchingUnsafeAsync(ContinueWatchingPath, ct);
@@ -67,7 +67,7 @@ public sealed class LocalJsonStore
         SecretWatchHistoryEntry entry,
         CancellationToken ct = default)
     {
-        await _lock.WaitAsync(ct);
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             var list = await ReadListUnsafeAsync<SecretWatchHistoryEntry>(SecretHistoryPath, ct);
@@ -97,15 +97,31 @@ public sealed class LocalJsonStore
         }
     }
 
-    public async Task<AppSettings> GetSettingsAsync(CancellationToken ct = default)
+    public AppSettings GetSettingsSync()
     {
-        await _lock.WaitAsync(ct);
         try
         {
             if (!File.Exists(SettingsPath))
                 return new AppSettings();
 
-            var json = await File.ReadAllTextAsync(SettingsPath, ct);
+            var json = File.ReadAllText(SettingsPath);
+            return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+        }
+        catch
+        {
+            return new AppSettings();
+        }
+    }
+
+    public async Task<AppSettings> GetSettingsAsync(CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(SettingsPath))
+                return new AppSettings();
+
+            var json = await File.ReadAllTextAsync(SettingsPath, ct).ConfigureAwait(false);
             return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
         }
         catch
@@ -129,7 +145,7 @@ public sealed class LocalJsonStore
             if (!File.Exists(path))
                 return results;
 
-            var json = await File.ReadAllTextAsync(path, ct);
+            var json = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 return results;
@@ -173,7 +189,7 @@ public sealed class LocalJsonStore
             if (!File.Exists(path))
                 return results;
 
-            var json = await File.ReadAllTextAsync(path, ct);
+            var json = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 return results;
@@ -312,7 +328,7 @@ public sealed class LocalJsonStore
 
     private async Task<List<T>> ReadListAsync<T>(string path, CancellationToken ct)
     {
-        await _lock.WaitAsync(ct);
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             return await ReadListUnsafeAsync<T>(path, ct);
@@ -330,7 +346,7 @@ public sealed class LocalJsonStore
             if (!File.Exists(path))
                 return new List<T>();
 
-            var json = await File.ReadAllTextAsync(path, ct);
+            var json = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
             return JsonSerializer.Deserialize<List<T>>(json, JsonOptions) ?? new List<T>();
         }
         catch
@@ -341,7 +357,7 @@ public sealed class LocalJsonStore
 
     private async Task WriteJsonAtomicAsync<T>(string path, T payload, CancellationToken ct)
     {
-        await _lock.WaitAsync(ct);
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             await WriteJsonAtomicUnsafeAsync(path, payload, ct);
@@ -360,7 +376,7 @@ public sealed class LocalJsonStore
 
         var tmpPath = $"{path}.{Guid.NewGuid():N}.tmp";
         var json = JsonSerializer.Serialize(payload, JsonOptions);
-        await File.WriteAllTextAsync(tmpPath, json, ct);
+        await File.WriteAllTextAsync(tmpPath, json, ct).ConfigureAwait(false);
         File.Move(tmpPath, path, overwrite: true);
     }
 }
