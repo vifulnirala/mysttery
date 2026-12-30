@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.11.35312.102
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MysteryVault.Core", "MysteryVault.Core\MysteryVault.Core.csproj", "{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30101}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MysteryVault.Tests", "MysteryVault.Tests\MysteryVault.Tests.csproj", "{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30102}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MysteryVault.WinUI", "MysteryVault.WinUI\MysteryVault.WinUI.csproj", "{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30103}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30101}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30101}.Debug|x64.Build.0 = Debug|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30101}.Release|x64.ActiveCfg = Release|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30101}.Release|x64.Build.0 = Release|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30102}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30102}.Debug|x64.Build.0 = Debug|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30102}.Release|x64.ActiveCfg = Release|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30102}.Release|x64.Build.0 = Release|Any CPU
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30103}.Debug|x64.ActiveCfg = Debug|x64
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30103}.Debug|x64.Build.0 = Debug|x64
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30103}.Release|x64.ActiveCfg = Release|x64
+		{B4C1A6D2-4A71-4F92-9A2E-8C7D11E30103}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

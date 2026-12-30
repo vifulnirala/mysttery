@@ -1,0 +1,62 @@
+name: Windows Native WinUI Build
+
+on:
+  push:
+    branches:
+      - winui-native
+  pull_request:
+    branches:
+      - winui-native
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-winui:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Node.js (verify existing JS app remains intact)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify existing Electron/Node scripts
+        run: npm.cmd run check
+
+      - name: Run MysteryVault.Core unit tests
+        run: dotnet test native/MysteryVault.Tests/MysteryVault.Tests.csproj --configuration Release --verbosity normal
+
+      - name: Publish MysteryVault.WinUI (win-x64 ReadyToRun)
+        run: dotnet publish native/MysteryVault.WinUI/MysteryVault.WinUI.csproj -c Release -r win-x64 -p:Platform=x64 -o native/publish/win-x64
+
+      - name: Prepare runtime.env for native app
+        env:
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+        shell: pwsh
+        run: |
+          if ($env:TMDB_READ_TOKEN) {
+            $escaped = $env:TMDB_READ_TOKEN -replace '\\', '\\\\' -replace '"', '\"'
+            Set-Content -Path native/publish/win-x64/runtime.env -Value ('TMDB_API_READ_ACCESS_TOKEN="' + $escaped + '"') -Encoding UTF8
+            Write-Host 'Prepared native runtime.env.'
+          } else {
+            Write-Host 'TMDB_READ_TOKEN secret not set; skipping runtime.env generation.'
+          }
+
+      - name: Upload native WinUI 3 build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mystery-vault-winui-x64
+          path: native/publish/win-x64
+          if-no-files-found: error
+          retention-days: 14

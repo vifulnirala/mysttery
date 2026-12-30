@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="MysteryVault.WinUI.Views.DetailsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:MysteryVault.Core.Models">
+
+    <Page.Resources>
+        <DataTemplate x:Key="RelatedCardTemplate" x:DataType="models:MediaItem">
+            <Button
+                Width="148"
+                Padding="0"
+                Background="Transparent"
+                BorderThickness="0"
+                Click="RelatedCard_Click"
+                Tag="{x:Bind}">
+                <StackPanel Spacing="6">
+                    <Border CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Height="210" Width="148">
+                        <Image Source="{x:Bind PosterUrl}" Stretch="UniformToFill" />
+                    </Border>
+                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    <TextBlock Text="{x:Bind Year}" FontSize="12" Opacity="0.7" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Dedicated non-overlapping top-left Back bar -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Padding="24,38,24,12" Spacing="12">
+            <Button x:Name="BackButton" Click="BackButton_Click">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Back" />
+                    <TextBlock Text="Back" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Padding="28,8,28,36" Spacing="24">
+                <!-- Hero Backdrop & Metadata -->
+                <Grid ColumnSpacing="24">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="220" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" CornerRadius="10" Height="320" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                        <Image x:Name="PosterImage" Stretch="UniformToFill" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Spacing="12" VerticalAlignment="Center">
+                        <TextBlock x:Name="TitleText" FontSize="32" FontWeight="Bold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="MetaText" FontSize="14" Opacity="0.75" />
+                        <TextBlock x:Name="OverviewText" FontSize="15" TextWrapping="Wrap" MaxWidth="760" HorizontalAlignment="Left" />
+
+                        <!-- TV Released-Only Season & Episode Dropdowns -->
+                        <StackPanel x:Name="TvSelectorsPanel" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
+                            <ComboBox
+                                x:Name="SeasonCombo"
+                                Header="Season"
+                                Width="180"
+                                SelectionChanged="SeasonCombo_SelectionChanged" />
+                            <ComboBox
+                                x:Name="EpisodeCombo"
+                                Header="Episode"
+                                Width="280" />
+                        </StackPanel>
+
+                        <!-- Server Picker & Actions -->
+                        <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,6,0,0">
+                            <ComboBox x:Name="ServerCombo" Header="Server" Width="160" />
+                            <Button
+                                x:Name="PlayButton"
+                                Content="Play Now"
+                                VerticalAlignment="Bottom"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Click="PlayButton_Click" />
+                            <Button
+                                x:Name="WatchlistButton"
+                                Content="+ Watchlist"
+                                VerticalAlignment="Bottom"
+                                Click="WatchlistButton_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Related Recommendations Shelf -->
+                <StackPanel x:Name="RelatedSection" Visibility="Collapsed" Spacing="10">
+                    <TextBlock Text="More Like This" FontSize="20" FontWeight="SemiBold" />
+                    <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
+                        <ItemsRepeater x:Name="RelatedRepeater" ItemTemplate="{StaticResource RelatedCardTemplate}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="14" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

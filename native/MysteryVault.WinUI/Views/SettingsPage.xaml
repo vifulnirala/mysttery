@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="MysteryVault.WinUI.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="28,36,28,36" Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" FontSize="26" FontWeight="Bold" />
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Default Embed Server" FontWeight="SemiBold" />
+                <ComboBox x:Name="DefaultServerCombo" Width="220" SelectionChanged="DefaultServerCombo_SelectionChanged" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Ad-Blocking &amp; DNS-over-HTTPS (AdGuard)" FontWeight="SemiBold" />
+                <ToggleSwitch x:Name="DohToggle" Header="Enable AdGuard DoH protection" Toggled="DohToggle_Toggled" />
+                <TextBlock x:Name="AdBlockStatsText" Opacity="0.75" />
+                <Button x:Name="VerifyDnsButton" Content="Verify DNS" Click="VerifyDnsButton_Click" />
+                <TextBlock x:Name="VerifyDnsResultText" TextWrapping="Wrap" Opacity="0.85" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
