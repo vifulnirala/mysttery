@@ -239,6 +239,7 @@
     if (window.mysteryVault?.saveSecretHistory) {
       void window.mysteryVault.saveSecretHistory(trimmed).catch(() => {});
     }
+    window.dispatchEvent(new CustomEvent('mystery-vault:secret-history-updated'));
     return [...trimmed];
   }
 

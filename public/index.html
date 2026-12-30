@@ -96,6 +96,14 @@
             </div>
             <div class="result-selectors">
               <label class="filter-field">
+                <span>Type</span>
+                <select id="media-type-filter" class="select-control" aria-label="Filter search results by movies or TV shows">
+                  <option value="all">All types</option>
+                  <option value="movie">Movies</option>
+                  <option value="tv">TV Shows</option>
+                </select>
+              </label>
+              <label class="filter-field">
                 <span>Genre</span>
                 <select id="genre-filter" class="select-control" aria-label="Filter search results by genre">
                   <option value="all">All genres</option>
@@ -210,6 +218,16 @@
           <div class="grid feed-row" id="trending-grid"><div class="empty">Loading trending picks…</div></div>
         </section>
 
+        <section class="section home-feed-section hidden" id="home-recommendations-section">
+          <div class="section-head">
+            <div>
+              <h2>Recommended for you</h2>
+              <p class="section-note">Personalized from your recent watches.</p>
+            </div>
+          </div>
+          <div class="grid feed-row" id="home-recommendations-grid"><div class="empty">Loading recommendations…</div></div>
+        </section>
+
         <section class="section home-feed-section" id="genre-mystery-section">
           <div class="section-head"><div><h2>Mystery</h2></div></div>
           <div class="grid feed-row" id="genre-mystery-grid"><div class="empty">Scroll to load mystery picks…</div></div>
@@ -288,7 +306,7 @@
   <div class="modal details-page-modal" id="details-modal" role="dialog" aria-modal="true" aria-labelledby="details-title">
     <div class="details-page-shell">
       <div class="details-topbar">
-        <button class="btn btn-secondary details-back-btn hidden" id="details-back" type="button">← Back</button>
+        <button class="btn btn-secondary details-back-btn" id="details-back" type="button">← Back</button>
         <div class="details-topbar-spacer"></div>
         <button class="icon-btn" id="details-close" type="button" aria-label="Close details page">✕</button>
       </div>

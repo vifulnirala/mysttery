@@ -1908,7 +1908,8 @@ app.post('/api/recommendations', async (req, res) => {
         genreAffinity.set(gn, (genreAffinity.get(gn) || 0) + recencyWeight);
       }
     });
-    if (hId && `${hType}:${hId}` !== `${curType}:${curTmdbId}` && historySeeds.length < 2) {
+    const maxSeeds = curTmdbId ? 2 : 3;
+    if (hId && `${hType}:${hId}` !== `${curType}:${curTmdbId}` && historySeeds.length < maxSeeds) {
       historySeeds.push({ tmdbId: hId, mediaType: hType });
     }
   });

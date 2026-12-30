@@ -333,6 +333,8 @@
   }
 
   const trendingGrid = document.getElementById('trending-grid');
+  const homeRecsSection = document.getElementById('home-recommendations-section');
+  const homeRecsGrid = document.getElementById('home-recommendations-grid');
   const feeds = [
     { id: 9648, section: document.getElementById('genre-mystery-section'), grid: document.getElementById('genre-mystery-grid'), name: 'mystery' },
     { id: 28, section: document.getElementById('genre-action-section'), grid: document.getElementById('genre-action-grid'), name: 'action' },
@@ -366,13 +368,14 @@
         if (parsed && typeof parsed === 'object') {
           window.__mvHomeFeedCache = {
             trending: Array.isArray(parsed.trending) ? parsed.trending : [],
+            recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
             genres: parsed.genres && typeof parsed.genres === 'object' ? parsed.genres : {}
           };
           return window.__mvHomeFeedCache;
         }
       }
     } catch (_) {}
-    window.__mvHomeFeedCache = { trending: [], genres: {} };
+    window.__mvHomeFeedCache = { trending: [], recommendations: [], genres: {} };
     return window.__mvHomeFeedCache;
   }
 
@@ -444,6 +447,10 @@
     renderShelfIfChanged('trending', trendingGrid, homeCache.trending, 'Trending titles are unavailable right now.');
     mergeSpotlightFromTrending(homeCache.trending);
   }
+  if (homeRecsSection && homeRecsGrid && Array.isArray(homeCache.recommendations) && homeCache.recommendations.length) {
+    homeRecsSection.classList.remove('hidden');
+    renderShelfIfChanged('recommendations', homeRecsGrid, homeCache.recommendations, 'Watch a movie or show to unlock recommendations.');
+  }
   feeds.forEach(feed => {
     const cachedItems = homeCache.genres[String(feed.id)];
     if (feed.grid && Array.isArray(cachedItems) && cachedItems.length) {
@@ -514,6 +521,47 @@
     await Promise.all(workers);
   }
 
+  async function refreshHomeRecommendations() {
+    if (!homeRecsSection || !homeRecsGrid) return;
+    try {
+      let history = window.MysteryVaultSecretHistory ? await window.MysteryVaultSecretHistory.sync() : [];
+      if (!history.length && window.MysteryVaultContinue) {
+        history = (await window.MysteryVaultContinue.sync()).filter(i => i.tmdbId || i.malId);
+      }
+      if (!history.length) {
+        if (!Array.isArray(homeCache.recommendations) || !homeCache.recommendations.length) {
+          homeRecsSection.classList.add('hidden');
+        }
+        return;
+      }
+      const resp = await fetch('/api/recommendations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current: {}, history: history.slice(0, 50) })
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const fresh = Array.isArray(data.results) ? data.results : [];
+      if (!fresh.length) return;
+      const hadCached = renderedFingerprints.has('recommendations');
+      homeRecsSection.classList.remove('hidden');
+      if (fingerprintItems(fresh) !== renderedFingerprints.get('recommendations')) {
+        homeCache.recommendations = fresh;
+        persistHomeCache();
+        const apply = () => {
+          renderShelfIfChanged('recommendations', homeRecsGrid, fresh, 'Watch a movie or show to unlock recommendations.', { preserveScroll: hadCached });
+        };
+        if (hadCached) scheduleLazyUpdate(apply);
+        else apply();
+      }
+    } catch (_) {}
+  }
+
+  window.addEventListener('mystery-vault:secret-history-updated', () => {
+    void refreshHomeRecommendations();
+  });
+
+  void refreshHomeRecommendations();
   void refreshHomePageInBackground();
 
   // Attach seamless circular (clock-face) horizontal scrolling to every shelf (.feed-row).

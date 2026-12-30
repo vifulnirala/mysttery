@@ -152,6 +152,7 @@
     const loadMoreButton = document.getElementById('load-more');
     const pageSizeSelect = document.getElementById('page-size');
     const resultSourceFilter = document.getElementById('result-source-filter');
+    const mediaTypeFilter = document.getElementById('media-type-filter');
     const genreFilter = document.getElementById('genre-filter');
     const timeRangeFilter = document.getElementById('time-range-filter');
     const qualityFilter = document.getElementById('quality-filter');
@@ -470,8 +471,24 @@
       return searchResults[entry.index];
     }
 
+    function matchesMediaType(item, entry, wanted) {
+      if (!wanted || wanted === 'all') return true;
+      if (entry.type === 'tmdb') {
+        return (item.mediaType === 'tv' ? 'tv' : 'movie') === wanted;
+      }
+      if (entry.type === 'anime') {
+        const isMovie = item.mediaType === 'movie' || Number(item.episodes) === 1;
+        return (isMovie ? 'movie' : 'tv') === wanted;
+      }
+      if (item.provider === 'YTS') return wanted === 'movie';
+      const title = String(item.title || '');
+      const looksLikeTv = item.mediaType === 'tv' || /\bS\d{1,2}(?:E\d{1,2})?\b|\bSeason\s*\d+\b|\bComplete\s+Series\b|\bEpisode\s*\d+\b/i.test(title);
+      return (looksLikeTv ? 'tv' : 'movie') === wanted;
+    }
+
     function applyResultFilters() {
       const source = resultSourceFilter.value;
+      const mediaType = mediaTypeFilter ? mediaTypeFilter.value : 'all';
       const quality = qualityFilter.value;
       const genre = genreFilter ? genreFilter.value : 'all';
       const timeRange = timeRangeFilter ? timeRangeFilter.value : 'all';
@@ -485,6 +502,7 @@
           if (source === 'anime' && entry.type !== 'anime' && !(entry.type === 'tmdb' && item.isAnime)) return false;
           if (source === 'apibay' && (entry.type !== 'search' || item.provider !== 'APIBay')) return false;
         }
+        if (!matchesMediaType(item, entry, mediaType)) return false;
         if (entry.type === 'search' && quality !== 'all' && qualityKey(item) !== quality) return false;
         if (!matchesGenre(item, genre)) return false;
         if (!matchesTimeRange(item, timeRange)) return false;
@@ -887,6 +905,7 @@
       applyResultFilters();
     });
     qualityFilter.addEventListener('change', applyResultFilters);
+    mediaTypeFilter?.addEventListener('change', applyResultFilters);
     genreFilter?.addEventListener('change', applyResultFilters);
     timeRangeFilter?.addEventListener('change', applyResultFilters);
     document.getElementById('file-close').addEventListener('click', () => hideModal(fileModal));
@@ -1147,7 +1166,6 @@
 
     function closeDetailsPage() {
       detailsBackStack = [];
-      detailsBackBtn?.classList.add('hidden');
       hideModal(detailsModal);
     }
 
@@ -1158,7 +1176,6 @@
         return;
       }
       const prev = detailsBackStack.pop();
-      detailsBackBtn.classList.toggle('hidden', detailsBackStack.length === 0);
       void openTitleDetails(prev, { pushHistory: false });
     });
 
@@ -1514,12 +1531,8 @@
       if (!rawItem || !detailsModal) return;
       if (pushHistory && detailsModal.classList.contains('open') && detailsActiveItem) {
         detailsBackStack.push(detailsActiveItem);
-        detailsBackBtn?.classList.remove('hidden');
-      } else if (!pushHistory) {
-        detailsBackBtn?.classList.toggle('hidden', detailsBackStack.length === 0);
-      } else {
+      } else if (pushHistory) {
         detailsBackStack = [];
-        detailsBackBtn?.classList.add('hidden');
       }
 
       const runId = ++detailsRequestRunId;
