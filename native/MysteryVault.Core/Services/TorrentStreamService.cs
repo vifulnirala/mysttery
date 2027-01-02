@@ -8,11 +8,12 @@ namespace MysteryVault.Core.Services;
 
 public sealed class TorrentStreamService : IAsyncDisposable
 {
+    // Cap each HTTP 206 response to 4 MB so concurrent Range requests (e.g. MP4 moov / MKV Cues probes)
+    // never wait behind a multi-gigabyte open-ended request and never livelock the piece picker.
+    public const long MaxRangeChunkBytes = 4 * 1024 * 1024;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _streamReadLock = new(1, 1);
-    private readonly object _readPreemptSync = new();
-    private CancellationTokenSource? _currentReadSliceCts;
-    private int _waitingReaders;
 
     private string _cacheDirectory;
     private ClientEngine? _engine;
@@ -146,7 +147,9 @@ public sealed class TorrentStreamService : IAsyncDisposable
 
             var torrentSettings = new TorrentSettingsBuilder
             {
-                MaximumConnections = 60
+                MaximumConnections = 80,
+                AllowDht = true,
+                AllowPeerExchange = true
             }.ToSettings();
 
             var manager = await engine.AddStreamingAsync(magnet, _cacheDirectory, torrentSettings).ConfigureAwait(false);
@@ -198,7 +201,10 @@ public sealed class TorrentStreamService : IAsyncDisposable
 
             var torrentSettings = new TorrentSettingsBuilder
             {
-                MaximumConnections = 80
+                MaximumConnections = 100,
+                MaximumDownloadRate = 0,
+                AllowDht = true,
+                AllowPeerExchange = true
             }.ToSettings();
 
             var manager = await engine.AddStreamingAsync(magnet, _cacheDirectory, torrentSettings).ConfigureAwait(false);
@@ -232,9 +238,6 @@ public sealed class TorrentStreamService : IAsyncDisposable
                 await manager.SetFilePriorityAsync(f, priority).ConfigureAwait(false);
             }
 
-            // Do NOT use prebuffer=true here: MonoTorrent's prebuffer waits for ~5% of the entire file
-            // (100+ MB on a 1080p movie, ~50 seconds). Returning immediately lets MediaPlayerElement
-            // start playing as soon as the header + first few megabytes arrive (~5-10 seconds).
             var stream = await manager.StreamProvider!.CreateStreamAsync(targetFile, prebuffer: false, ct).ConfigureAwait(false);
             _activeManager = manager;
             _activeStream = stream;
@@ -306,12 +309,14 @@ public sealed class TorrentStreamService : IAsyncDisposable
         var settings = new EngineSettingsBuilder
         {
             CacheDirectory = _cacheDirectory,
-            AllowPortForwarding = false,
+            DiskCacheBytes = 32 * 1024 * 1024,
+            AllowPortForwarding = true,
             AllowLocalPeerDiscovery = true,
             AutoSaveLoadFastResume = false,
             AutoSaveLoadDhtCache = true,
-            MaximumConnections = 150,
-            MaximumHalfOpenConnections = 24
+            MaximumConnections = 200,
+            MaximumHalfOpenConnections = 32,
+            MaximumDownloadRate = 0
         }.ToSettings();
 
         _engine = new ClientEngine(settings);
@@ -371,7 +376,7 @@ public sealed class TorrentStreamService : IAsyncDisposable
         var startPart = rangeSpec[..dashIdx].Trim();
         var endPart = rangeSpec[(dashIdx + 1)..].Trim();
 
-        // Suffix range: "bytes=-65536" -> last 65536 bytes (commonly used by Media Foundation for MP4 moov atoms).
+        // Suffix range: "bytes=-65536" -> last 65536 bytes (MP4 moov / MKV Cues).
         if (string.IsNullOrEmpty(startPart))
         {
             if (!long.TryParse(endPart, out var suffixLength) || suffixLength <= 0)
@@ -396,15 +401,13 @@ public sealed class TorrentStreamService : IAsyncDisposable
             end = totalLength - 1;
         }
 
-        return true;
-    }
+        // Cap any single Range response to MaxRangeChunkBytes (4 MB) so concurrent header/tail
+        // probes complete quickly without starving or thrashing the piece picker.
+        var maxEnd = Math.Min(totalLength - 1, start + MaxRangeChunkBytes - 1);
+        if (end > maxEnd)
+            end = maxEnd;
 
-    private void SignalPreemptActiveRead()
-    {
-        lock (_readPreemptSync)
-        {
-            try { _currentReadSliceCts?.Cancel(); } catch { }
-        }
+        return true;
     }
 
     private async Task ServeRangeRequestAsync(HttpListenerContext ctx, Stream stream, string contentType, CancellationToken ct)
@@ -415,6 +418,7 @@ public sealed class TorrentStreamService : IAsyncDisposable
             var totalLength = stream.Length;
             resp.ContentType = contentType;
             resp.AddHeader("Accept-Ranges", "bytes");
+            resp.AddHeader("Access-Control-Allow-Origin", "*");
             resp.AddHeader("Cache-Control", "no-store");
 
             var rangeHeader = ctx.Request.Headers["Range"];
@@ -439,74 +443,32 @@ public sealed class TorrentStreamService : IAsyncDisposable
                 return;
             }
 
-            var buffer = new byte[128 * 1024];
+            var buffer = new byte[256 * 1024];
             var position = start;
             var remaining = toSend;
 
-            while (remaining > 0 && !ct.IsCancellationRequested)
+            // Serialize each bounded Range chunk cleanly so MonoTorrent's piece picker focuses
+            // continuously on one contiguous region at full line speed (zero seek thrashing).
+            await _streamReadLock.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                int read = 0;
-                var wasPreempted = false;
+                if (stream.Position != position)
+                    stream.Seek(position, SeekOrigin.Begin);
 
-                // Signal any long-blocked read on another HTTP request so concurrent Range probes
-                // (like Windows Media Foundation reading the MP4 moov atom at the end of the file)
-                // never deadlock or starve waiting for sequential pieces.
-                Interlocked.Increment(ref _waitingReaders);
-                SignalPreemptActiveRead();
-                try
+                while (remaining > 0 && !ct.IsCancellationRequested)
                 {
-                    await _streamReadLock.WaitAsync(ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    Interlocked.Decrement(ref _waitingReaders);
-                }
-
-                try
-                {
-                    if (stream.Position != position)
-                        stream.Seek(position, SeekOrigin.Begin);
-
                     var chunk = (int)Math.Min(buffer.Length, remaining);
-                    using var sliceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    lock (_readPreemptSync)
-                    {
-                        _currentReadSliceCts = sliceCts;
-                    }
+                    var read = await stream.ReadAsync(buffer.AsMemory(0, chunk), ct).ConfigureAwait(false);
+                    if (read <= 0) break;
 
-                    try
-                    {
-                        read = await stream.ReadAsync(buffer.AsMemory(0, chunk), sliceCts.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                    {
-                        wasPreempted = true;
-                    }
-                    finally
-                    {
-                        lock (_readPreemptSync)
-                        {
-                            if (ReferenceEquals(_currentReadSliceCts, sliceCts))
-                                _currentReadSliceCts = null;
-                        }
-                    }
+                    await resp.OutputStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    position += read;
+                    remaining -= read;
                 }
-                finally
-                {
-                    _streamReadLock.Release();
-                }
-
-                if (wasPreempted)
-                {
-                    // Yield briefly so the preempting probe/seek request can acquire the lock and finish.
-                    await Task.Delay(25, ct).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (read <= 0) break;
-                await resp.OutputStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                position += read;
-                remaining -= read;
+            }
+            finally
+            {
+                _streamReadLock.Release();
             }
 
             resp.OutputStream.Close();
@@ -519,7 +481,6 @@ public sealed class TorrentStreamService : IAsyncDisposable
 
     private void StopLoopbackServer()
     {
-        SignalPreemptActiveRead();
         try { _httpCts?.Cancel(); } catch { }
         try { _httpListener?.Stop(); _httpListener?.Close(); } catch { }
         _httpListener = null;

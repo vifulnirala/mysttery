@@ -91,11 +91,11 @@ public sealed class TorrentServicesTests
     [Fact]
     public void TryParseRangeHeader_HandlesOpenExplicitAndSuffixRanges()
     {
-        const long total = 1_000_000;
+        const long total = 20_000_000;
 
         Assert.True(TorrentStreamService.TryParseRangeHeader("bytes=0-", total, out var s1, out var e1));
         Assert.Equal(0, s1);
-        Assert.Equal(total - 1, e1);
+        Assert.Equal(TorrentStreamService.MaxRangeChunkBytes - 1, e1);
 
         Assert.True(TorrentStreamService.TryParseRangeHeader("bytes=100-500", total, out var s2, out var e2));
         Assert.Equal(100, s2);

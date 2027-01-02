@@ -10,7 +10,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Padding="20,38,20,10" ColumnSpacing="12" Background="#CC121212">
+        <Grid Grid.Row="0" Padding="20,38,20,10" ColumnSpacing="10" Background="#CC121212">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -31,8 +31,15 @@
             </StackPanel>
 
             <Button
-                x:Name="ExternalPlayerButton"
+                x:Name="WebPlayerFallbackButton"
                 Grid.Column="2"
+                Content="WebView2 Player"
+                IsEnabled="False"
+                Click="WebPlayerFallbackButton_Click" />
+
+            <Button
+                x:Name="ExternalPlayerButton"
+                Grid.Column="3"
                 Content="Open External"
                 IsEnabled="False"
                 Click="ExternalPlayerButton_Click" />
@@ -45,13 +52,22 @@
                 AutoPlay="True"
                 Stretch="Uniform" />
 
+            <Grid x:Name="WebPlayerHost" Visibility="Collapsed" />
+
             <StackPanel
                 x:Name="LoadingOverlay"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Spacing="12">
+                Spacing="12"
+                MaxWidth="560"
+                Padding="20">
                 <ProgressRing IsActive="True" Width="48" Height="48" />
-                <TextBlock x:Name="LoadingMessage" Text="Fetching torrent metadata and prebuffering..." HorizontalAlignment="Center" />
+                <TextBlock
+                    x:Name="LoadingMessage"
+                    Text="Fetching torrent metadata..."
+                    HorizontalAlignment="Center"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
     </Grid>
