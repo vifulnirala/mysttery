@@ -1,18 +1,46 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using MysteryVault.Core.Models;
 using MysteryVault.WinUI.Views;
+using Windows.System;
 
 namespace MysteryVault.WinUI;
 
 public sealed partial class MainWindow : Window
 {
+    public bool IsFullScreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+
+    public event Action<bool>? FullScreenChanged;
+
     public MainWindow()
     {
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         RootNav.SelectedItem = RootNav.MenuItems[0];
     }
+
+    public void SetFullScreen(bool fullScreen)
+    {
+        try
+        {
+            var targetKind = fullScreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped;
+            if (AppWindow.Presenter.Kind != targetKind)
+            {
+                AppWindow.SetPresenter(targetKind);
+            }
+
+            RootNav.IsPaneVisible = !fullScreen;
+            FullScreenChanged?.Invoke(fullScreen);
+        }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog("MainWindow.SetFullScreen", ex);
+        }
+    }
+
+    public void ToggleFullScreen() => SetFullScreen(!IsFullScreen);
 
     public void ShowErrorBanner(string message)
     {
@@ -27,6 +55,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            SetFullScreen(false);
             ContentFrame.Navigate(typeof(DetailsPage), item);
         }
         catch (Exception ex)
@@ -53,6 +82,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            SetFullScreen(false);
             ContentFrame.Navigate(typeof(TorrentsPage), initialQuery ?? string.Empty);
         }
         catch (Exception ex)
@@ -77,9 +107,32 @@ public sealed partial class MainWindow : Window
 
     public void GoBack()
     {
+        SetFullScreen(false);
         if (ContentFrame.CanGoBack)
         {
             ContentFrame.GoBack();
+        }
+    }
+
+    private void NavigateByTag(string tag)
+    {
+        SetFullScreen(false);
+        switch (tag)
+        {
+            case "home":
+                if (ContentFrame.CurrentSourcePageType != typeof(HomePage))
+                    ContentFrame.Navigate(typeof(HomePage));
+                break;
+            case "torrents":
+                if (ContentFrame.CurrentSourcePageType != typeof(TorrentsPage))
+                    ContentFrame.Navigate(typeof(TorrentsPage), string.Empty);
+                break;
+            case "watchlist":
+                ContentFrame.Navigate(typeof(WatchlistPage), "watchlist");
+                break;
+            case "continue":
+                ContentFrame.Navigate(typeof(WatchlistPage), "continue");
+                break;
         }
     }
 
@@ -89,33 +142,59 @@ public sealed partial class MainWindow : Window
         {
             if (args.IsSettingsSelected)
             {
+                SetFullScreen(false);
                 ContentFrame.Navigate(typeof(SettingsPage));
                 return;
             }
 
             if (args.SelectedItemContainer?.Tag is string tag)
             {
-                switch (tag)
-                {
-                    case "home":
-                        ContentFrame.Navigate(typeof(HomePage));
-                        break;
-                    case "torrents":
-                        ContentFrame.Navigate(typeof(TorrentsPage), string.Empty);
-                        break;
-                    case "watchlist":
-                        ContentFrame.Navigate(typeof(WatchlistPage), "watchlist");
-                        break;
-                    case "continue":
-                        ContentFrame.Navigate(typeof(WatchlistPage), "continue");
-                        break;
-                }
+                NavigateByTag(tag);
             }
         }
         catch (Exception ex)
         {
             App.WriteCrashLog("RootNav_SelectionChanged", ex);
             ShowErrorBanner($"Navigation error: {ex.Message}");
+        }
+    }
+
+    private void RootNav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        try
+        {
+            if (args.IsSettingsInvoked)
+            {
+                SetFullScreen(false);
+                if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage))
+                    ContentFrame.Navigate(typeof(SettingsPage));
+                return;
+            }
+
+            // Handles clicking an already-selected sidebar tab (e.g. clicking Torrents while on TorrentPlayerPage).
+            if (args.InvokedItemContainer?.Tag is string tag)
+            {
+                NavigateByTag(tag);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog("RootNav_ItemInvoked", ex);
+            ShowErrorBanner($"Navigation error: {ex.Message}");
+        }
+    }
+
+    private void RootNav_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.F11)
+        {
+            ToggleFullScreen();
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Escape && IsFullScreen)
+        {
+            SetFullScreen(false);
+            e.Handled = true;
         }
     }
 }

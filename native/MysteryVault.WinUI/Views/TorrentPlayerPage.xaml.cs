@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Web.WebView2.Core;
 using MysteryVault.Core.Models;
 using MysteryVault.Core.Services;
 using Windows.Media.Core;
@@ -18,11 +19,17 @@ public sealed partial class TorrentPlayerPage : Page
     private MediaPlayer? _attachedPlayer;
     private WebView2? _webPlayer;
     private bool _usingWebPlayer;
+    private bool _isActivePage;
+    private long _fullWindowCallbackToken;
+    private bool _syncingFullScreen;
     private string _playerStateLabel = "Connecting";
 
     public TorrentPlayerPage()
     {
         InitializeComponent();
+        _fullWindowCallbackToken = VideoPlayer.RegisterPropertyChangedCallback(
+            MediaPlayerElement.IsFullWindowProperty,
+            OnVideoPlayerIsFullWindowChanged);
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -31,6 +38,12 @@ public sealed partial class TorrentPlayerPage : Page
         if (e.Parameter is not TorrentPlayerLaunchRequest request)
             return;
 
+        _isActivePage = true;
+        if (App.MainAppWindow is not null)
+        {
+            App.MainAppWindow.FullScreenChanged += OnWindowFullScreenChanged;
+        }
+
         TitleText.Text = request.Title;
         LoadingOverlay.Visibility = Visibility.Visible;
         LoadingMessage.Text = "Fetching torrent metadata...";
@@ -38,24 +51,30 @@ public sealed partial class TorrentPlayerPage : Page
         WebPlayerFallbackButton.IsEnabled = false;
         _playerStateLabel = "Fetching metadata";
 
-        _loadCts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
         StartStatsTimer();
 
         try
         {
-            _session = await App.Services.TorrentStream.StartStreamAsync(
+            var session = await App.Services.TorrentStream.StartStreamAsync(
                 request.MagnetUri,
                 request.Title,
                 request.PreferredFileIndex,
-                _loadCts.Token);
+                cts.Token);
 
+            // Guard against the user switching tabs right as metadata completed.
+            if (!_isActivePage || cts.IsCancellationRequested)
+            {
+                await App.Services.TorrentStream.StopStreamAsync();
+                return;
+            }
+
+            _session = session;
             TitleText.Text = $"{request.Title} ({_session.FileName})";
             ExternalPlayerButton.IsEnabled = true;
             WebPlayerFallbackButton.IsEnabled = true;
 
-            // MKV and HEVC/x265 torrents often fail in Windows Media Foundation without paid codecs;
-            // automatically route them to WebView2's Chromium <video> player, and use native
-            // MediaPlayerElement for MP4/H.264 for minimum RAM usage.
             var lowerName = _session.FileName.ToLowerInvariant();
             if (lowerName.EndsWith(".mkv") || lowerName.Contains("hevc") || lowerName.Contains("x265") || lowerName.Contains("h265"))
             {
@@ -72,6 +91,7 @@ public sealed partial class TorrentPlayerPage : Page
         }
         catch (Exception ex)
         {
+            if (!_isActivePage) return;
             App.WriteCrashLog("TorrentPlayerPage.OnNavigatedTo", ex);
             LoadingMessage.Text = $"Could not start torrent stream: {ex.Message}";
             _playerStateLabel = "Error";
@@ -82,7 +102,50 @@ public sealed partial class TorrentPlayerPage : Page
     protected override async void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        _isActivePage = false;
+
+        if (App.MainAppWindow is not null)
+        {
+            App.MainAppWindow.FullScreenChanged -= OnWindowFullScreenChanged;
+            App.MainAppWindow.SetFullScreen(false);
+        }
+
         await StopPlaybackAsync();
+    }
+
+    private void OnVideoPlayerIsFullWindowChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        if (_syncingFullScreen)
+            return;
+
+        _syncingFullScreen = true;
+        try
+        {
+            if (VideoPlayer.IsFullWindow)
+            {
+                // Let AppWindow handle true fullscreen so the sidebar & titlebar hide cleanly.
+                VideoPlayer.IsFullWindow = false;
+                App.MainAppWindow?.ToggleFullScreen();
+            }
+        }
+        finally
+        {
+            _syncingFullScreen = false;
+        }
+    }
+
+    private void OnWindowFullScreenChanged(bool isFullScreen)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            TopBarGrid.Visibility = isFullScreen ? Visibility.Collapsed : Visibility.Visible;
+            FullScreenButton.Content = isFullScreen ? "Exit Fullscreen" : "Fullscreen";
+        });
+    }
+
+    private void FullScreenButton_Click(object sender, RoutedEventArgs e)
+    {
+        App.MainAppWindow?.ToggleFullScreen();
     }
 
     private void StartNativePlayer(string streamUrl)
@@ -131,6 +194,7 @@ public sealed partial class TorrentPlayerPage : Page
             WebPlayerHost.Children.Clear();
             WebPlayerHost.Children.Add(_webPlayer);
             await _webPlayer.EnsureCoreWebView2Async();
+            _webPlayer.CoreWebView2.ContainsFullScreenElementChanged += CoreWebView2_ContainsFullScreenElementChanged;
         }
 
         var safeUrl = WebUtility.HtmlEncode(streamUrl);
@@ -156,6 +220,14 @@ public sealed partial class TorrentPlayerPage : Page
         _webPlayer.NavigateToString(html);
     }
 
+    private void CoreWebView2_ContainsFullScreenElementChanged(CoreWebView2 sender, object args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            App.MainAppWindow?.SetFullScreen(sender.ContainsFullScreenElement);
+        });
+    }
+
     private void DisposeWebPlayer()
     {
         if (_webPlayer is null)
@@ -163,6 +235,8 @@ public sealed partial class TorrentPlayerPage : Page
 
         try
         {
+            if (_webPlayer.CoreWebView2 is not null)
+                _webPlayer.CoreWebView2.ContainsFullScreenElementChanged -= CoreWebView2_ContainsFullScreenElementChanged;
             _webPlayer.Close();
         }
         catch { }
@@ -198,6 +272,7 @@ public sealed partial class TorrentPlayerPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (!_isActivePage) return;
             LoadingOverlay.Visibility = Visibility.Collapsed;
             _playerStateLabel = "Playing";
             try { sender.Play(); } catch { }
@@ -208,9 +283,9 @@ public sealed partial class TorrentPlayerPage : Page
     {
         DispatcherQueue.TryEnqueue(async () =>
         {
+            if (!_isActivePage) return;
             if (!_usingWebPlayer && _session is not null)
             {
-                // Automatically fall back to WebView2 Chromium <video> when native Media Foundation cannot decode.
                 try
                 {
                     await StartWebView2PlayerAsync(_session.StreamUrl);
@@ -232,6 +307,7 @@ public sealed partial class TorrentPlayerPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (!_isActivePage) return;
             _playerStateLabel = sender.PlaybackState.ToString();
             if (sender.PlaybackState == MediaPlaybackState.Playing)
             {
@@ -248,7 +324,8 @@ public sealed partial class TorrentPlayerPage : Page
         {
             var s = App.Services.TorrentStream.GetStreamStats();
             var speedMb = s.DownloadRateBytesPerSec / (1024.0 * 1024.0);
-            StatsText.Text = $"{_playerStateLabel}  •  {speedMb:0.00} MB/s  •  {s.ConnectedPeers} peers  •  {s.ProgressPercent:0.0}%";
+            var speedMbps = (s.DownloadRateBytesPerSec * 8.0) / (1000.0 * 1000.0);
+            StatsText.Text = $"{_playerStateLabel}  •  {speedMb:0.00} MB/s ({speedMbps:0.0} Mbps)  •  {s.ConnectedPeers} peers  •  {s.ProgressPercent:0.0}%";
         };
         _statsTimer.Start();
     }
@@ -288,6 +365,8 @@ public sealed partial class TorrentPlayerPage : Page
 
     private async void BackButton_Click(object sender, RoutedEventArgs e)
     {
+        _isActivePage = false;
+        App.MainAppWindow?.SetFullScreen(false);
         await StopPlaybackAsync();
         App.MainAppWindow?.GoBack();
     }

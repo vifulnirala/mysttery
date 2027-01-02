@@ -10,7 +10,7 @@ public sealed class TorrentStreamService : IAsyncDisposable
 {
     // Cap each HTTP 206 response to 4 MB so concurrent Range requests (e.g. MP4 moov / MKV Cues probes)
     // never wait behind a multi-gigabyte open-ended request and never livelock the piece picker.
-    public const long MaxRangeChunkBytes = 4 * 1024 * 1024;
+    public const long MaxRangeChunkBytes = 16 * 1024 * 1024;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _streamReadLock = new(1, 1);
@@ -201,18 +201,27 @@ public sealed class TorrentStreamService : IAsyncDisposable
 
             var torrentSettings = new TorrentSettingsBuilder
             {
-                MaximumConnections = 100,
+                MaximumConnections = 120,
                 MaximumDownloadRate = 0,
                 AllowDht = true,
                 AllowPeerExchange = true
             }.ToSettings();
 
             var manager = await engine.AddStreamingAsync(magnet, _cacheDirectory, torrentSettings).ConfigureAwait(false);
-            await manager.StartAsync().ConfigureAwait(false);
+            try
+            {
+                await manager.StartAsync().ConfigureAwait(false);
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
-            await manager.WaitForMetadataAsync(timeoutCts.Token).ConfigureAwait(false);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+                await manager.WaitForMetadataAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                try { await manager.StopAsync().ConfigureAwait(false); } catch { }
+                try { await engine.RemoveAsync(manager).ConfigureAwait(false); } catch { }
+                throw;
+            }
 
             ITorrentManagerFile? targetFile = null;
             if (preferredFileIndex is >= 0 && preferredFileIndex.Value < manager.Files.Count)
@@ -309,13 +318,14 @@ public sealed class TorrentStreamService : IAsyncDisposable
         var settings = new EngineSettingsBuilder
         {
             CacheDirectory = _cacheDirectory,
-            DiskCacheBytes = 32 * 1024 * 1024,
+            DiskCacheBytes = 64 * 1024 * 1024,
+            ConnectionTimeout = TimeSpan.FromSeconds(5),
             AllowPortForwarding = true,
             AllowLocalPeerDiscovery = true,
             AutoSaveLoadFastResume = false,
             AutoSaveLoadDhtCache = true,
-            MaximumConnections = 200,
-            MaximumHalfOpenConnections = 32,
+            MaximumConnections = 250,
+            MaximumHalfOpenConnections = 48,
             MaximumDownloadRate = 0
         }.ToSettings();
 

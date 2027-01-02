@@ -10,6 +10,10 @@ namespace MysteryVault.WinUI.Views;
 
 public sealed partial class TorrentsPage : Page
 {
+    private static string _savedQuery = string.Empty;
+    private static int _savedQualityIndex;
+    private static IReadOnlyList<TorrentSearchResult> _savedRawResults = Array.Empty<TorrentSearchResult>();
+
     private IReadOnlyList<TorrentSearchResult> _lastRawResults = Array.Empty<TorrentSearchResult>();
     private TorrentSearchResult? _inspectingTorrent;
     private bool _isReady;
@@ -17,17 +21,56 @@ public sealed partial class TorrentsPage : Page
     public TorrentsPage()
     {
         InitializeComponent();
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         _isReady = true;
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.Parameter is string initialQuery && !string.IsNullOrWhiteSpace(initialQuery))
+
+        // When pressing Back from TorrentPlayerPage, keep the already-rendered results with zero reload.
+        if (e.NavigationMode == NavigationMode.Back)
         {
-            TorrentSearchBox.Text = initialQuery.Trim();
-            await RunSearchAsync();
+            if (_lastRawResults.Count == 0 && _savedRawResults.Count > 0)
+            {
+                RestoreSavedState();
+            }
+            return;
         }
+
+        var incomingQuery = (e.Parameter as string)?.Trim() ?? string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(incomingQuery))
+        {
+            // Reuse cached results instantly if we already searched this exact query.
+            if (string.Equals(incomingQuery, _savedQuery, StringComparison.OrdinalIgnoreCase) && _savedRawResults.Count > 0)
+            {
+                RestoreSavedState();
+                return;
+            }
+
+            TorrentSearchBox.Text = incomingQuery;
+            await RunSearchAsync();
+            return;
+        }
+
+        // Switching back to the Torrents tab from another tab restores the last search instantly.
+        if (_savedRawResults.Count > 0)
+        {
+            RestoreSavedState();
+        }
+    }
+
+    private void RestoreSavedState()
+    {
+        _isReady = false;
+        TorrentSearchBox.Text = _savedQuery;
+        if (_savedQualityIndex >= 0 && _savedQualityIndex < QualityFilterCombo.Items.Count)
+            QualityFilterCombo.SelectedIndex = _savedQualityIndex;
+        _lastRawResults = _savedRawResults;
+        _isReady = true;
+        ApplyQualityFilter();
     }
 
     private async void SearchTorrentsButton_Click(object sender, RoutedEventArgs e)
@@ -48,6 +91,7 @@ public sealed partial class TorrentsPage : Page
         if (!_isReady || _lastRawResults.Count == 0)
             return;
 
+        _savedQualityIndex = QualityFilterCombo.SelectedIndex;
         ApplyQualityFilter();
     }
 
@@ -65,6 +109,10 @@ public sealed partial class TorrentsPage : Page
             StatusText.Visibility = Visibility.Visible;
 
             _lastRawResults = await App.Services.TorrentIndexer.SearchAsync(query, "all");
+            _savedQuery = query;
+            _savedQualityIndex = QualityFilterCombo.SelectedIndex;
+            _savedRawResults = _lastRawResults;
+
             ApplyQualityFilter();
         }
         catch (Exception ex)

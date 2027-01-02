@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MysteryVault.Core.Models;
@@ -21,6 +22,8 @@ public sealed partial class TorrentIndexerService
 
     private static readonly string[] VideoExtensions = { ".mp4", ".mkv", ".webm", ".m4v", ".avi", ".mov" };
 
+    private static readonly TimeSpan SearchCacheTtl = TimeSpan.FromMinutes(5);
+    private readonly ConcurrentDictionary<string, (DateTimeOffset CachedAt, IReadOnlyList<TorrentSearchResult> Results)> _searchCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly HttpClient _http;
 
     public TorrentIndexerService(HttpClient httpClient)
@@ -70,11 +73,22 @@ public sealed partial class TorrentIndexerService
             };
         }
 
+        if (_searchCache.TryGetValue(trimmed, out var cached) &&
+            DateTimeOffset.UtcNow - cached.CachedAt < SearchCacheTtl)
+        {
+            return FilterAndRank(cached.Results, qualityFilter);
+        }
+
         var ytsTask = SearchYtsAsync(trimmed, ct);
         var apiBayTask = SearchApiBayAsync(trimmed, ct);
-        await Task.WhenAll(ytsTask, apiBayTask);
+        await Task.WhenAll(ytsTask, apiBayTask).ConfigureAwait(false);
 
-        var combined = ytsTask.Result.Concat(apiBayTask.Result);
+        var combined = FilterAndRank(ytsTask.Result.Concat(apiBayTask.Result), "all");
+        if (combined.Count > 0)
+        {
+            _searchCache[trimmed] = (DateTimeOffset.UtcNow, combined);
+        }
+
         return FilterAndRank(combined, qualityFilter);
     }
 
@@ -110,17 +124,41 @@ public sealed partial class TorrentIndexerService
 
     private async Task<IReadOnlyList<TorrentSearchResult>> SearchYtsAsync(string query, CancellationToken ct)
     {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(3500));
+
+        var encoded = Uri.EscapeDataString(query);
+        var mirrors = new[]
+        {
+            $"https://yts.mx/api/v2/list_movies.json?query_term={encoded}&limit=30&sort_by=seeds",
+            $"https://yts.lt/api/v2/list_movies.json?query_term={encoded}&limit=30&sort_by=seeds"
+        };
+
+        var tasks = mirrors.Select(u => FetchYtsMirrorAsync(u, cts.Token)).ToList();
+        while (tasks.Count > 0)
+        {
+            var finished = await Task.WhenAny(tasks).ConfigureAwait(false);
+            tasks.Remove(finished);
+            var res = await finished.ConfigureAwait(false);
+            if (res.Count > 0)
+            {
+                cts.Cancel();
+                return res;
+            }
+        }
+
+        return Array.Empty<TorrentSearchResult>();
+    }
+
+    private async Task<IReadOnlyList<TorrentSearchResult>> FetchYtsMirrorAsync(string url, CancellationToken ct)
+    {
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(7));
-
-            var url = $"https://yts.mx/api/v2/list_movies.json?query_term={Uri.EscapeDataString(query)}&limit=30&sort_by=seeds";
-            using var resp = await _http.GetAsync(url, cts.Token);
+            using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
                 return Array.Empty<TorrentSearchResult>();
 
-            var json = await resp.Content.ReadAsStringAsync(cts.Token);
+            var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             return ParseYtsJson(json);
         }
         catch
@@ -134,7 +172,7 @@ public sealed partial class TorrentIndexerService
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(7));
+            cts.CancelAfter(TimeSpan.FromMilliseconds(3500));
 
             var url = $"https://apibay.org/q.php?q={Uri.EscapeDataString(query)}&cat=200";
             using var resp = await _http.GetAsync(url, cts.Token);

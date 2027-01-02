@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Web.WebView2.Core;
 
 namespace MysteryVault.WinUI.Views;
 
@@ -21,6 +22,9 @@ public sealed partial class PlayerPage : Page
         base.OnNavigatedTo(e);
         try
         {
+            if (App.MainAppWindow is not null)
+                App.MainAppWindow.FullScreenChanged += OnWindowFullScreenChanged;
+
             if (e.Parameter is not PlayerLaunchRequest request)
                 return;
 
@@ -51,7 +55,26 @@ public sealed partial class PlayerPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        if (App.MainAppWindow is not null)
+        {
+            App.MainAppWindow.FullScreenChanged -= OnWindowFullScreenChanged;
+            App.MainAppWindow.SetFullScreen(false);
+        }
         DisposeWebView();
+    }
+
+    private void OnWindowFullScreenChanged(bool isFullScreen)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            TopBarGrid.Visibility = isFullScreen ? Visibility.Collapsed : Visibility.Visible;
+            FullScreenButton.Content = isFullScreen ? "Exit Fullscreen" : "Fullscreen";
+        });
+    }
+
+    private void FullScreenButton_Click(object sender, RoutedEventArgs e)
+    {
+        App.MainAppWindow?.ToggleFullScreen();
     }
 
     private async Task LoadStreamAsync(string serverId)
@@ -65,6 +88,7 @@ public sealed partial class PlayerPage : Page
             PlayerHostGrid.Children.Clear();
             PlayerHostGrid.Children.Add(_webView);
             await _webView.EnsureCoreWebView2Async();
+            _webView.CoreWebView2.ContainsFullScreenElementChanged += CoreWebView2_ContainsFullScreenElementChanged;
             await App.Services.WebViewAdBlock.AttachAsync(_webView.CoreWebView2);
         }
 
@@ -77,6 +101,14 @@ public sealed partial class PlayerPage : Page
             _request.SubOrDub);
 
         _webView.CoreWebView2?.Navigate(resolved.EffectiveUrl);
+    }
+
+    private void CoreWebView2_ContainsFullScreenElementChanged(CoreWebView2 sender, object args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            App.MainAppWindow?.SetFullScreen(sender.ContainsFullScreenElement);
+        });
     }
 
     private async void ServerSwitchCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -97,6 +129,7 @@ public sealed partial class PlayerPage : Page
 
     private void BackButton_Click(object sender, RoutedEventArgs e)
     {
+        App.MainAppWindow?.SetFullScreen(false);
         DisposeWebView();
         App.MainAppWindow?.GoBack();
     }
@@ -110,6 +143,7 @@ public sealed partial class PlayerPage : Page
         {
             if (_webView.CoreWebView2 is not null)
             {
+                _webView.CoreWebView2.ContainsFullScreenElementChanged -= CoreWebView2_ContainsFullScreenElementChanged;
                 App.Services.WebViewAdBlock.Detach(_webView.CoreWebView2);
             }
 

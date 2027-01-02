@@ -15,7 +15,9 @@
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="True"
             PaneDisplayMode="LeftCompact"
-            SelectionChanged="RootNav_SelectionChanged">
+            SelectionChanged="RootNav_SelectionChanged"
+            ItemInvoked="RootNav_ItemInvoked"
+            KeyDown="RootNav_KeyDown">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Home" Tag="home" Icon="Home" />
                 <NavigationViewItem Content="Torrents" Tag="torrents" Icon="Download" />

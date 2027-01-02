@@ -10,10 +10,11 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Padding="20,38,20,10" ColumnSpacing="12" Background="#CC121212">
+        <Grid x:Name="TopBarGrid" Grid.Row="0" Padding="20,38,20,10" ColumnSpacing="12" Background="#CC121212">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
@@ -32,9 +33,15 @@
                 FontWeight="SemiBold"
                 TextTrimming="CharacterEllipsis" />
 
+            <Button
+                x:Name="FullScreenButton"
+                Grid.Column="2"
+                Content="Fullscreen"
+                Click="FullScreenButton_Click" />
+
             <ComboBox
                 x:Name="ServerSwitchCombo"
-                Grid.Column="2"
+                Grid.Column="3"
                 Width="150"
                 SelectionChanged="ServerSwitchCombo_SelectionChanged" />
         </Grid>
